@@ -27,13 +27,13 @@ on:
         options:
           - install
       connection:
-        description: Use inventory settings, or the separately approved Bhargava HTTP Negotiate exception
+        description: Use inventory settings or force WinRM HTTP Negotiate authentication
         required: true
         type: choice
         default: inventory
         options:
           - inventory
-          - bhargava-http-negotiate
+          - http-negotiate
 
 permissions:
   contents: read
@@ -88,8 +88,7 @@ jobs:
           SIDEPC_ACTION: ${{ inputs.action }}
           SIDEPC_SYSTEM_NAME: ${{ inputs.system_name }}
           SIDEPC_CONNECTION: ${{ inputs.connection }}
-          SIDEPC_HTTP_NEGOTIATE_INSTALL_AUTHORIZED: ${{ secrets.SIDEPC_HTTP_NEGOTIATE_INSTALL_AUTHORIZED }}
-          SIDEPC_USER: ${{ inputs.connection == 'bhargava-http-negotiate' && secrets.SIDEPC_USER || '' }}
+          SIDEPC_USER: ${{ secrets.SIDEPC_USER }}
           SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
           RUNNER_REGISTRATION_PAT: ${{ secrets.RUNNER_REGISTRATION_PAT }}
           TARGET_REPOSITORY: ${{ github.repository }}
