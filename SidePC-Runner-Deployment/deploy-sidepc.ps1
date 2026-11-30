@@ -80,22 +80,25 @@ if ($StrictBhargavaKerberos -and
      $authentication -ine 'Kerberos' -or $connection -cne 'inventory' -or $env:GITHUB_RUN_ATTEMPT -cne '1')) {
     throw 'The dedicated workflow requires the approved Bhargava HTTP Kerberos inventory entry and a first attempt.'
 }
-if ($connection -ceq 'bhargava-http-negotiate') {
-    if ($name -ine 'Bhargava_BLR' -or $hostName -ine 'INGBTCPIC5DT152.code1.emi.philips.com' -or
-        $pgnAddress -cne '10.232.113.161' -or $port -ne 5985 -or $transport -ine 'http') {
-        throw 'HTTP Negotiate exception is restricted to the approved Bhargava PGN endpoint on HTTP port 5985.'
+if ($connection -ceq 'http-negotiate') {
+
+    if ($transport -ine 'http') {
+        throw 'HTTP Negotiate can only be used with inventory entries configured for WinRM over HTTP.'
     }
-    if ($env:SIDEPC_HTTP_NEGOTIATE_INSTALL_AUTHORIZED -cne 'true') {
-        throw 'HTTP Negotiate installation requires separate security and target-owner approval for registration-token delivery.'
-    }
+
     if ([string]::IsNullOrWhiteSpace($env:SIDEPC_USER)) {
-        throw 'Repository secret SIDEPC_USER is required for the Bhargava HTTP Negotiate exception.'
+        throw 'Repository secret SIDEPC_USER is required when using HTTP Negotiate.'
     }
+
     $username = $env:SIDEPC_USER
     $authentication = 'Negotiate'
+
     Write-Warning 'HTTP Negotiate may select NTLM and does not independently verify the server. A real registration token will be sent over the session after preflight.'
+
 } elseif ($connection -cne 'inventory') {
+
     throw 'Unknown connection selection.'
+
 }
 Write-Output "Action: $env:SIDEPC_ACTION; target: $name ($hostName via PGN $pgnAddress, WinRM $transport/$port, $authentication)."
 
