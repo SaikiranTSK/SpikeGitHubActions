@@ -1,0 +1,394 @@
+name: Bhargava remoting checks
+
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: Run one approved check per dispatch
+        type: choice
+        required: true
+        default: connectivity
+        options:
+          - connectivity
+          - http-negotiate
+          - https-negotiate
+          - https-basic
+          - ssh-key
+      copy_test:
+        description: Copy and remove a temporary file after successful authentication
+        type: boolean
+        default: false
+      dummy_delivery:
+        description: Send a dedicated non-credential dummy secret to Bhargava
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: bhargava-remoting-check
+  cancel-in-progress: false
+
+jobs:
+  diagnostic:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    timeout-minutes: 15
+    steps:
+      - name: Verify repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiator.' }
+            $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers
+            if ($result.permission -cne 'admin') { throw 'Both initiators must be repository administrators.' }
+          }
+
+      - name: Verify the Bhargava inventory entry
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/SidePC-Runner-Deployment/sidepc-inventory.json?ref=$env:GITHUB_SHA"
+          $file = Invoke-RestMethod -Uri $uri -Headers $headers -ErrorAction Stop
+          if ($file.encoding -ne 'base64') { throw 'Unexpected inventory encoding.' }
+          $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($file.content))
+          $entries = @((ConvertFrom-Json $json) | Where-Object { $_.name -ieq 'Bhargava_BLR' })
+          if ($entries.Count -ne 1 -or $entries[0].approved -isnot [bool] -or -not $entries[0].approved) {
+            throw 'Bhargava must have exactly one approved inventory entry.'
+          }
+          $entry = $entries[0]
+          if ($entry.host -ine 'INGBTCPIC5DT152.code1.emi.philips.com' -or $entry.pgnAddress -ne '10.232.113.161') {
+            throw 'Bhargava inventory hostname or PGN IP does not match this diagnostic.'
+          }
+          Write-Host "Approved inventory entry: $($entry.name); installer authentication: $($entry.winrmAuthentication)."
+          Write-Host 'The diagnostic does not change installer configuration.'
+
+      - name: Check DNS and TCP
+        shell: powershell
+        env:
+          CHECK: ${{ inputs.check }}
+          COPY_TEST: ${{ inputs.copy_test }}
+          DUMMY_DELIVERY: ${{ inputs.dummy_delivery }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:CHECK -eq 'connectivity' -and ($env:COPY_TEST -eq 'true' -or $env:DUMMY_DELIVERY -eq 'true')) {
+            throw 'Copy and dummy delivery require an authenticated check.'
+          }
+          $fqdn = 'INGBTCPIC5DT152.code1.emi.philips.com'
+          $ip = '10.232.113.161'
+          $dnsFailed = $false
+          try {
+            $records = @(Resolve-DnsName $fqdn -Type A -ErrorAction Stop)
+            $records | Format-Table Name, IPAddress -AutoSize
+            if ($ip -notin $records.IPAddress) {
+              $dnsFailed = $true
+              Write-Warning "DNS does not list the expected PGN address $ip."
+            }
+          } catch {
+            $dnsFailed = $true
+            Write-Warning "DNS lookup failed: $($_.Exception.Message)"
+          }
+          foreach ($port in @(5985, 5986, 22)) {
+            $result = Test-NetConnection -ComputerName $ip -Port $port -ErrorAction Stop
+            Write-Host "TCP ${ip}:${port}: $($result.TcpTestSucceeded)"
+          }
+          Write-Host 'TCP reachability does not establish server identity, WinRM/SSH availability, or authentication.'
+          if ($dnsFailed) { throw 'DNS lookup failed; see warning above.' }
+
+      - name: Check PowerShell 7
+        if: inputs.check != 'connectivity'
+        shell: powershell
+        run: |
+          if (-not (Get-Command pwsh -ErrorAction SilentlyContinue)) {
+            throw 'PowerShell 7 is not installed on this runner. No authentication was attempted.'
+          }
+
+      - name: Run selected authenticated check
+        if: inputs.check != 'connectivity'
+        shell: pwsh
+        env:
+          CHECK: ${{ inputs.check }}
+          COPY_TEST: ${{ inputs.copy_test }}
+          DUMMY_DELIVERY: ${{ inputs.dummy_delivery }}
+          SIDEPC_RUNNER_READ_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN1 }}
+          SIDEPC_DUMMY_TOKEN: ${{ inputs.dummy_delivery && secrets.SIDEPC_DUMMY_TOKEN || '' }}
+          SIDEPC_HTTP_NEGOTIATE_AUTHORIZED: ${{ secrets.SIDEPC_HTTP_NEGOTIATE_AUTHORIZED }}
+          SIDEPC_DUMMY_DELIVERY_AUTHORIZED: ${{ secrets.SIDEPC_DUMMY_DELIVERY_AUTHORIZED }}
+          SIDEPC_DOMAIN_USER: ${{ (inputs.check == 'http-negotiate' || inputs.check == 'https-negotiate') && secrets.SIDEPC_USER || '' }}
+          SIDEPC_DOMAIN_PASSWORD: ${{ (inputs.check == 'http-negotiate' || inputs.check == 'https-negotiate') && secrets.SIDEPC_PASSWORD || '' }}
+          SIDEPC_LOCAL_USER: ${{ inputs.check == 'https-basic' && secrets.SIDEPC_USER || '' }}
+          SIDEPC_LOCAL_PASSWORD: ${{ inputs.check == 'https-basic' && secrets.SIDEPC_PASSWORD || '' }}
+          SIDEPC_SSH_USER: ${{ inputs.check == 'ssh-key' && secrets.SIDEPC_USER || '' }}
+          SIDEPC_SSH_PRIVATE_KEY: ${{ inputs.check == 'ssh-key' && secrets.SIDEPC_SSH_PRIVATE_KEY || '' }}
+          SIDEPC_SSH_KNOWN_HOSTS: ${{ inputs.check == 'ssh-key' && secrets.SIDEPC_SSH_KNOWN_HOSTS || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fqdn = 'INGBTCPIC5DT152.code1.emi.philips.com'
+          $ip = '10.232.113.161'
+          $hostsFile = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+          $hostsEncoding = [Text.Encoding]::GetEncoding(28591)
+          $marker = 'sidepc-diagnostic-' + [guid]::NewGuid().ToString('N')
+          $entry = "`r`n$ip $fqdn # $marker`r`n"
+          $pinAdded = $false
+          $trustedChanged = $false
+          $trustedBefore = $null
+          $session = $null
+          $localSample = $null
+          $remoteSample = $null
+          $privateKeyFile = $null
+          $knownHostsFile = $null
+          $cleanupErrors = @()
+          try {
+            if ($env:CHECK -eq 'http-negotiate' -and $env:SIDEPC_HTTP_NEGOTIATE_AUTHORIZED -cne 'true') {
+              throw 'HTTP Negotiate requires an explicit IT-approved exception; see the diagnostic prerequisites.'
+            }
+            if ($env:DUMMY_DELIVERY -eq 'true' -and $env:SIDEPC_DUMMY_DELIVERY_AUTHORIZED -cne 'true') {
+              throw 'Dummy delivery requires explicit security and target-owner approval.'
+            }
+            $port = switch ($env:CHECK) {
+              'http-negotiate' { 5985 }
+              'https-negotiate' { 5986 }
+              'https-basic' { 5986 }
+              'ssh-key' { 22 }
+              default { throw 'Unknown check.' }
+            }
+            if (-not (Test-NetConnection -ComputerName $ip -Port $port -InformationLevel Quiet)) {
+              throw "TCP $port is not reachable at the approved PGN address; authentication was not attempted."
+            }
+            if ($env:CHECK -eq 'https-basic') {
+              $user = $env:SIDEPC_LOCAL_USER
+              $password = $env:SIDEPC_LOCAL_PASSWORD
+              if ($user -notmatch '^(?i:INGBTCPIC5DT152)\\[^\\]+$') {
+                throw 'For HTTPS Basic, repository secret SIDEPC_USER must identify a local account in INGBTCPIC5DT152\username format.'
+              }
+            } elseif ($env:CHECK -eq 'ssh-key') {
+              foreach ($value in @($env:SIDEPC_SSH_USER, $env:SIDEPC_SSH_PRIVATE_KEY, $env:SIDEPC_SSH_KNOWN_HOSTS)) {
+                if ([string]::IsNullOrWhiteSpace($value)) { throw 'An SSH secret is missing.' }
+              }
+              if ($env:SIDEPC_SSH_USER -notmatch '^[A-Za-z0-9_][A-Za-z0-9_.@-]*$') {
+                throw 'For SSH, repository secret SIDEPC_USER contains unsupported characters.'
+              }
+              if (-not (Get-Command ssh -ErrorAction SilentlyContinue)) { throw 'OpenSSH client is unavailable.' }
+              $knownLine = $env:SIDEPC_SSH_KNOWN_HOSTS.Trim()
+              if ($knownLine -notmatch ('^(?i:' + [regex]::Escape($fqdn) + ')\s+(?:ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521)\s+[A-Za-z0-9+/=]+(?:\s+[^\r\n]*)?$')) {
+                throw 'SIDEPC_SSH_KNOWN_HOSTS must contain one independently verified public host-key line for the exact FQDN.'
+              }
+            } else {
+              $user = $env:SIDEPC_DOMAIN_USER
+              $password = $env:SIDEPC_DOMAIN_PASSWORD
+            }
+            if ($env:CHECK -ne 'ssh-key' -and ([string]::IsNullOrWhiteSpace($user) -or [string]::IsNullOrWhiteSpace($password))) {
+              throw 'The selected method requires username and password secrets.'
+            }
+            if ([string]::IsNullOrWhiteSpace($env:SIDEPC_RUNNER_READ_TOKEN)) {
+              throw 'Repository secret RUNNERS_READ_TOKEN1 is missing; the runner duplicate check cannot run.'
+            }
+            if ($env:DUMMY_DELIVERY -eq 'true' -and [string]::IsNullOrWhiteSpace($env:SIDEPC_DUMMY_TOKEN)) {
+              throw 'SIDEPC_DUMMY_TOKEN is missing; dummy delivery was not attempted.'
+            }
+
+            $currentHosts = $hostsEncoding.GetString([IO.File]::ReadAllBytes($hostsFile))
+            foreach ($line in ($currentHosts -split "`r?`n")) {
+              $fields = (($line -replace '#.*$', '').Trim() -split '\s+')
+              if ($fields.Count -gt 1 -and $fqdn -in $fields[1..($fields.Count - 1)]) {
+                throw 'An existing hosts-file mapping references Bhargava; no change was made.'
+              }
+            }
+            [IO.File]::AppendAllText($hostsFile, $entry, [Text.Encoding]::ASCII)
+            $pinAdded = $true
+            $resolved = @([Net.Dns]::GetHostAddresses($fqdn) | ForEach-Object { $_.IPAddressToString })
+            if ($resolved.Count -ne 1 -or $resolved[0] -ne $ip) {
+              throw 'The temporary PGN hostname mapping did not take effect; authentication was not attempted.'
+            }
+
+            if ($env:CHECK -eq 'ssh-key') {
+              $id = [guid]::NewGuid().ToString('N')
+              $privateKeyFile = Join-Path $env:RUNNER_TEMP "sidepc-$id.key"
+              $knownHostsFile = Join-Path $env:RUNNER_TEMP "sidepc-$id.known_hosts"
+              $currentUser = [Security.Principal.WindowsIdentity]::GetCurrent().User
+              $acl = [Security.AccessControl.FileSecurity]::new()
+              $acl.SetOwner($currentUser)
+              $acl.SetAccessRuleProtection($true, $false)
+              $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($currentUser, 'FullControl', 'Allow'))
+              New-Item -ItemType File -Path $privateKeyFile -ErrorAction Stop | Out-Null
+              Set-Acl -LiteralPath $privateKeyFile -AclObject $acl
+              [IO.File]::WriteAllText($privateKeyFile, $env:SIDEPC_SSH_PRIVATE_KEY.Replace("`r`n", "`n") + "`n")
+              [IO.File]::WriteAllText($knownHostsFile, $knownLine + "`n")
+              $sshOptions = @{
+                StrictHostKeyChecking = 'yes'
+                UserKnownHostsFile = $knownHostsFile
+                GlobalKnownHostsFile = 'NUL'
+                IdentitiesOnly = 'yes'
+                BatchMode = 'yes'
+                ConnectTimeout = '10'
+              }
+              $session = New-PSSession -HostName $fqdn -UserName $env:SIDEPC_SSH_USER -KeyFilePath $privateKeyFile -Options $sshOptions -ErrorAction Stop
+            } else {
+              $secure = ConvertTo-SecureString $password -AsPlainText -Force
+              $credential = [PSCredential]::new($user, $secure)
+              $params = @{ ComputerName = $fqdn; Port = $port; Credential = $credential; ErrorAction = 'Stop' }
+              if ($env:CHECK -eq 'http-negotiate') {
+                $trustedPath = 'WSMan:\localhost\Client\TrustedHosts'
+                $trustedBefore = [string](Get-Item -Path $trustedPath).Value
+                $entries = @($trustedBefore -split ',' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+                if ($fqdn -notin $entries) {
+                  $newTrusted = (@($entries) + $fqdn) -join ','
+                  Set-Item -Path $trustedPath -Value $newTrusted -Force
+                  $trustedChanged = $true
+                }
+                $params.Authentication = 'Negotiate'
+                Write-Warning 'HTTP with Negotiate does not independently verify the server identity. Negotiate may select NTLM or Kerberos.'
+              } else {
+                try {
+                  Test-WSMan -ComputerName $fqdn -Port 5986 -UseSSL -ErrorAction Stop | Format-List
+                  Write-Host 'Unauthenticated HTTPS WSMan probe succeeded.'
+                } catch {
+                  Write-Warning "Unauthenticated HTTPS WSMan probe failed: $($_.Exception.Message). This does not independently establish why; the authenticated check will still validate TLS."
+                }
+                $params.UseSSL = $true
+                $params.Authentication = if ($env:CHECK -eq 'https-basic') { 'Basic' } else { 'Negotiate' }
+              }
+              $session = New-PSSession @params
+            }
+
+            Write-Host "Authenticated session established: $env:CHECK; remote identity verification follows."
+            if ($env:CHECK -like '*negotiate') {
+              Write-Host 'Negotiate success does not establish whether NTLM or Kerberos was selected.'
+            }
+            $remote = Invoke-Command -Session $session -ScriptBlock {
+              $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+              $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+              [pscustomobject]@{
+                Computer = $env:COMPUTERNAME
+                User = $identity.Name
+                Administrator = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+                TafSutName = [Environment]::GetEnvironmentVariable('TAF_SUT_NAME', 'Machine')
+                Temp = [IO.Path]::GetTempPath()
+                RunnerDirectoryExists = Test-Path 'C:\actions-runner'
+                RunnerServices = @((Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner%'" -ErrorAction Stop).Name)
+              }
+            } -ErrorAction Stop
+            if ($remote.Computer -ine 'INGBTCPIC5DT152') { throw "Unexpected remote computer: $($remote.Computer)" }
+            $remote | Format-List Computer, User, Administrator, TafSutName, RunnerDirectoryExists, RunnerServices
+            Write-Host "Remote computer identity verified: $($remote.Computer)."
+            if ([string]::IsNullOrWhiteSpace($remote.TafSutName)) {
+              Write-Warning 'TAF_SUT_NAME is missing; the name-based duplicate check is incomplete.'
+            }
+            $headers = @{
+              Authorization = "Bearer $env:SIDEPC_RUNNER_READ_TOKEN"
+              Accept = 'application/vnd.github+json'
+              'X-GitHub-Api-Version' = '2022-11-28'
+            }
+            $candidates = @('Bhargava_BLR', $fqdn)
+            if (-not [string]::IsNullOrWhiteSpace($remote.TafSutName)) { $candidates += $remote.TafSutName }
+            $matches = @()
+            $page = 1
+            do {
+              $response = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runners?per_page=100&page=$page" -Headers $headers -ErrorAction Stop
+              $runners = @($response.runners)
+              foreach ($runner in $runners) {
+                $labels = @($runner.labels | ForEach-Object { $_.name })
+                if ($runner.name -in $candidates -or @($labels | Where-Object { $_ -in $candidates }).Count -gt 0) {
+                  $matches += [pscustomobject]@{ Name = $runner.name; Status = $runner.status }
+                }
+              }
+              $page++
+            } while ($runners.Count -eq 100)
+            if ($matches.Count -gt 0) {
+              Write-Warning 'Existing GitHub runner names or labels match this SidePC; review before installation.'
+              $matches | Format-Table -AutoSize
+            } else {
+              Write-Host 'No matching repository runner names or labels were found; organization runners were not checked.'
+            }
+            if ($env:COPY_TEST -eq 'true') {
+              $id = [guid]::NewGuid().ToString('N')
+              $localSample = Join-Path $env:RUNNER_TEMP "sidepc-$id.txt"
+              $remoteSample = Join-Path $remote.Temp "sidepc-$id.txt"
+              $text = "sidepc-diagnostic-$id"
+              [IO.File]::WriteAllText($localSample, $text)
+              Copy-Item -LiteralPath $localSample -Destination $remoteSample -ToSession $session -ErrorAction Stop
+              $received = Invoke-Command -Session $session -ArgumentList $remoteSample -ScriptBlock {
+                param($path)
+                [IO.File]::ReadAllText($path)
+              } -ErrorAction Stop
+              if ($received -cne $text) { throw 'Remote file content did not match.' }
+              Write-Host 'Temporary file copy and content check succeeded.'
+            }
+            if ($env:DUMMY_DELIVERY -eq 'true') {
+              $markerValue = $env:SIDEPC_DUMMY_TOKEN
+              $hash = [Security.Cryptography.SHA256]::Create()
+              try {
+                $expected = [Convert]::ToBase64String($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($markerValue)))
+              } finally {
+                $hash.Dispose()
+              }
+              $matched = Invoke-Command -Session $session -ArgumentList $markerValue, $expected -ScriptBlock {
+                param($value, $expectedHash)
+                $algorithm = [Security.Cryptography.SHA256]::Create()
+                try {
+                  $actualHash = [Convert]::ToBase64String($algorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($value)))
+                  $actualHash -ceq $expectedHash
+                } finally {
+                  $algorithm.Dispose()
+                }
+              } -ErrorAction Stop
+              if ($matched -ne $true) { throw 'Dummy value delivery did not match.' }
+              Write-Host 'Dummy value delivery and comparison succeeded; no registration token was created.'
+              $markerValue = $null
+            }
+          } finally {
+            if ($remoteSample -and $session) {
+              try {
+                Invoke-Command -Session $session -ArgumentList $remoteSample -ScriptBlock {
+                  param($path)
+                  if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force -ErrorAction Stop }
+                } -ErrorAction Stop
+              } catch { $cleanupErrors += "Remote sample cleanup failed for ${remoteSample}: $($_.Exception.Message)" }
+            }
+            if ($session) {
+              try { Remove-PSSession -Session $session -ErrorAction Stop }
+              catch { $cleanupErrors += "Session cleanup failed: $($_.Exception.Message)" }
+            }
+            foreach ($file in @($localSample, $privateKeyFile, $knownHostsFile)) {
+              if ($file -and (Test-Path -LiteralPath $file)) {
+                try { Remove-Item -LiteralPath $file -Force -ErrorAction Stop }
+                catch { $cleanupErrors += "Local temporary file cleanup failed: $file" }
+              }
+            }
+            if ($trustedChanged) {
+              try {
+                $currentTrusted = [string](Get-Item -Path $trustedPath).Value
+                if ($currentTrusted -cne $newTrusted) { throw 'TrustedHosts changed concurrently; refusing to overwrite it.' }
+                Set-Item -Path $trustedPath -Value $trustedBefore -Force -ErrorAction Stop
+              } catch { $cleanupErrors += "TrustedHosts restore failed: $($_.Exception.Message)" }
+            }
+            if ($pinAdded) {
+              try {
+                $currentHosts = $hostsEncoding.GetString([IO.File]::ReadAllBytes($hostsFile))
+                if (-not $currentHosts.Contains($entry)) { throw 'The temporary hosts entry was changed or removed.' }
+                [IO.File]::WriteAllBytes($hostsFile, $hostsEncoding.GetBytes($currentHosts.Replace($entry, '')))
+              } catch { $cleanupErrors += "Hosts-file cleanup failed: $($_.Exception.Message)" }
+            }
+            if ($cleanupErrors.Count -gt 0) { throw ($cleanupErrors -join '; ') }
+          }

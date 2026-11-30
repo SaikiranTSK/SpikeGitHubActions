@@ -1,0 +1,97 @@
+# Side PC runner lifecycle. Only the install action is implemented; update and
+# uninstall will be added as further `action` options. No GitHub environment is used.
+# Prerequisites (see SidePC-Runner-Deployment/README.md):
+# - Repository secrets SIDEPC_PASSWORD and RUNNER_REGISTRATION_PAT.
+# - Approved inventory entry with username, winrmPort, winrmTransport,
+#   winrmAuthentication and pgnAddress (the PGN-allowlisted IPv4 address).
+name: Side PC runner lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Side PC (must be approved and fully configured in the inventory)
+        required: true
+        type: choice
+        default: Bhargava_BLR
+        options:
+          - Bhargava_BLR
+          - VTP01_BLR
+          - Kanava_BLR
+          - JacobVanCampen-VTM
+      action:
+        description: Lifecycle action (update and uninstall are not implemented yet)
+        required: true
+        type: choice
+        default: install
+        options:
+          - install
+      connection:
+        description: Use inventory settings, or the separately approved Bhargava HTTP Negotiate exception
+        required: true
+        type: choice
+        default: inventory
+        options:
+          - inventory
+          - bhargava-http-negotiate
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidepc-runner-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  lifecycle:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    timeout-minutes: 30
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { throw 'GitHub token is missing.' }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiating user.' }
+            try {
+              $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+            } catch {
+              throw 'Could not verify repository administrator access using the GitHub API.'
+            }
+            if ($null -eq $result -or $result.permission -cne 'admin') {
+              throw 'Both initiators must be verified repository administrators.'
+            }
+          }
+      - name: Check out installer and inventory
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            GitHub-Runner-Client
+            SidePC-Runner-Deployment
+      - name: Run ${{ inputs.action }} on the Side PC over PGN WinRM
+        shell: powershell
+        env:
+          SIDEPC_ACTION: ${{ inputs.action }}
+          SIDEPC_SYSTEM_NAME: ${{ inputs.system_name }}
+          SIDEPC_CONNECTION: ${{ inputs.connection }}
+          SIDEPC_HTTP_NEGOTIATE_INSTALL_AUTHORIZED: ${{ secrets.SIDEPC_HTTP_NEGOTIATE_INSTALL_AUTHORIZED }}
+          SIDEPC_USER: ${{ inputs.connection == 'bhargava-http-negotiate' && secrets.SIDEPC_USER || '' }}
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          RUNNER_REGISTRATION_PAT: ${{ secrets.RUNNER_REGISTRATION_PAT }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          & .\SidePC-Runner-Deployment\deploy-sidepc.ps1

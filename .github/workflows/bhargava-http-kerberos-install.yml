@@ -1,0 +1,117 @@
+name: Install Bhargava runner over HTTP Kerberos
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidepc-runner-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  install:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    timeout-minutes: 30
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -cne '1') { throw 'Re-runs are not supported; investigate before a new dispatch.' }
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiating user.' }
+            $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+            if ($null -eq $result -or $result.permission -cne 'admin') { throw 'Both initiators must be verified repository administrators.' }
+          }
+
+      - name: Check out installer and inventory
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            GitHub-Runner-Client
+            SidePC-Runner-Deployment
+
+      - name: Install using explicit HTTP Kerberos
+        id: installation
+        shell: powershell
+        env:
+          SIDEPC_ACTION: install
+          SIDEPC_SYSTEM_NAME: Bhargava_BLR
+          SIDEPC_CONNECTION: inventory
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          RUNNER_REGISTRATION_PAT: ${{ secrets.RUNNER_REGISTRATION_PAT }}
+          TARGET_REPOSITORY: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\SidePC-Runner-Deployment\deploy-sidepc.ps1 -StrictBhargavaKerberos
+
+      - name: Diagnose failed Kerberos session on this runner
+        if: failure() && steps.installation.conclusion == 'failure' && env.SIDEPC_KERBEROS_SESSION_FAILED == 'true'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $domain = 'code1.emi.philips.com'
+          Write-Host 'Read-only diagnostics: observations below do not prove the cause of the Kerberos failure.'
+          Write-Host ("Runner UTC time: " + [DateTime]::UtcNow.ToString('o'))
+          try {
+            $system = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+            Write-Host "Runner domain membership: $($system.PartOfDomain); domain: $($system.Domain)"
+          } catch { Write-Host 'Runner domain membership: unavailable.' }
+
+          $targets = @()
+          foreach ($service in @('_kerberos._tcp', '_ldap._tcp.dc._msdcs')) {
+            try {
+              $records = @(Resolve-DnsName "$service.$domain" -Type SRV -ErrorAction Stop |
+                Where-Object { $_.Type -eq 'SRV' -and $_.NameTarget })
+              Write-Host "${service}: $($records.Count) DNS SRV record(s)."
+              $targets += @($records | ForEach-Object { $_.NameTarget.TrimEnd('.').ToLowerInvariant() })
+            } catch { Write-Host "${service}: DNS SRV lookup failed." }
+          }
+          $targets = @($targets | Where-Object {
+            $_ -match '^[a-z0-9][a-z0-9.-]*\.code1\.emi\.philips\.com$'
+          } | Sort-Object -Unique)
+          $selected = @($targets | Select-Object -First 5)
+          Write-Host "TCP sampling: $($selected.Count) of $($targets.Count) unique domain-controller DNS targets; 1.5-second timeout."
+          foreach ($target in $selected) {
+            foreach ($port in @(88, 389)) {
+              $client = [Net.Sockets.TcpClient]::new()
+              try {
+                $pending = $client.BeginConnect($target, $port, $null, $null)
+                if (-not $pending.AsyncWaitHandle.WaitOne(1500)) {
+                  Write-Host "${target}:${port} TCP: timed out."
+                } else {
+                  $client.EndConnect($pending)
+                  Write-Host "${target}:${port} TCP: connected."
+                }
+              } catch { Write-Host "${target}:${port} TCP: failed." }
+              finally { $client.Close() }
+            }
+          }
+          if (Get-Command nltest.exe -ErrorAction SilentlyContinue) {
+            $ErrorActionPreference = 'Continue'
+            try {
+              $dcOutput = @(& nltest.exe "/dsgetdc:$domain" /force 2>&1)
+              $dcExit = $LASTEXITCODE
+            } finally { $ErrorActionPreference = 'Stop' }
+            $dcText = $dcOutput -join ' '
+            if ($dcExit -eq 0) { Write-Host 'Domain controller discovery: succeeded.' }
+            elseif ($dcText -match 'Status\s*=\s*(\d+)') {
+              Write-Host "Domain controller discovery: failed with status $($Matches[1])."
+            } else { Write-Host "Domain controller discovery: failed (exit $dcExit; status unavailable)." }
+          } else { Write-Host 'Domain controller discovery: nltest unavailable.' }
+          Write-Host 'Not checked: UDP reachability, time skew against a domain controller, account credentials, ticket issuance, SPN ownership and domain trust.'

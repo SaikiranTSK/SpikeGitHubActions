@@ -1,6 +1,8 @@
 name: Incremental Download Validation
 
-# Validates "Download only changed files" for the SidePC download mechanism.
+# Scenarios 1-8 compare disk changes; 9-11 collect network evidence.
+# Network adapter counters include unrelated traffic; they do not prove which files
+# or Git objects were transferred. Restrict access to logs and evidence artifacts.
 # Checks out the full repository at github.workspace (not a nested checkout).
 # Unlike production's sparse .github checkout, this includes every repository folder.
 # Records existing workspace files before checkout; never explicitly deletes the workspace.
@@ -8,7 +10,7 @@ name: Incremental Download Validation
 # Reserve the runner for this validation; other workflows use the same workspace.
 #
 # Test files: branch "incremental-download-test", folder .github/IncrementalTest
-# Run scenarios 1..8 in order; make the scenario change on the test branch before each run.
+# Prepare the relevant changes on the test branch before each run.
 
 on:
   workflow_dispatch:
@@ -18,10 +20,10 @@ on:
         required: true
         default: Bhargava_BLR
       scenario:
-        description: Scenario (1 = baseline; workspace is not emptied)
+        description: 1-8 disk tests; 9 network baseline; 10 same commit; 11 multiple commits
         required: true
         type: choice
-        options: ['1', '2', '3', '4', '5', '6', '7', '8']
+        options: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11']
       test_ref:
         description: Branch containing the test files
         required: true
@@ -42,13 +44,15 @@ jobs:
     env:
       SCENARIO: ${{ inputs.scenario }}
       TEST_DIR: ${{ github.workspace }}
+      TEST_REF: ${{ inputs.test_ref }}
 
     steps:
       - name: Prepare evidence folder and helpers
         run: |
-          $ev = Join-Path $env:RUNNER_TEMP 'evidence'
-          if (Test-Path $ev) { Remove-Item $ev -Recurse -Force }
-          New-Item -ItemType Directory $ev | Out-Null
+          $ErrorActionPreference = 'Stop'
+          $ev = Join-Path $env:RUNNER_TEMP "incremental-evidence-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          New-Item -ItemType Directory $ev -Force | Out-Null
+          "EVIDENCE=$ev" | Add-Content -Path $env:GITHUB_ENV -Encoding UTF8
           @'
           function Get-Snapshot([string]$root) {
             if (-not (Test-Path $root)) { return @() }
@@ -70,25 +74,30 @@ jobs:
             git -C $repo count-objects -v | ForEach-Object { $k, $n = $_ -split ':\s*', 2; $v[$k] = [long]$n }
             return $v['size'] + $v['size-pack']
           }
-          '@ | Set-Content (Join-Path $env:RUNNER_TEMP 'snapshot.ps1')
+          '@ | Set-Content (Join-Path $ev 'snapshot.ps1')
 
       - name: Check Git on runner PATH
         run: |
           $git = Get-Command git -ErrorAction SilentlyContinue
           if (-not $git) {
-            Write-Host "::warning::Git is not on PATH. actions/checkout will use the REST API (full download every run)."
+            throw 'Git is not on PATH. Git is required for these tests.'
           } else {
             git --version
-            $crlf = git config --global core.autocrlf
-            if (-not $crlf) { $crlf = '(not set)' }
+            $crlf = git config --global --get core.autocrlf 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              $crlf = '(not set)'
+              $global:LASTEXITCODE = 0
+            } elseif (-not $crlf) {
+              $crlf = '(not set)'
+            }
             Write-Host "core.autocrlf = $crlf"
           }
-          exit 0
 
       - name: Snapshot before checkout
+        if: ${{ inputs.scenario != '9' && inputs.scenario != '10' && inputs.scenario != '11' }}
         run: |
-          . (Join-Path $env:RUNNER_TEMP 'snapshot.ps1')
-          $ev = Join-Path $env:RUNNER_TEMP 'evidence'
+          . (Join-Path $env:EVIDENCE 'snapshot.ps1')
+          $ev = $env:EVIDENCE
           $before = @(Get-Snapshot $env:TEST_DIR)
           $before | Export-Csv "$ev\before.csv" -NoTypeInformation
           if (Test-Path "$env:TEST_DIR\.git") {
@@ -102,18 +111,113 @@ jobs:
           Write-Host "Files before checkout: $($before.Count)"
           exit 0
 
+      - name: Record network and repository before checkout
+        if: ${{ inputs.scenario == '9' || inputs.scenario == '10' || inputs.scenario == '11' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ev = $env:EVIDENCE
+          $details = [ordered]@{
+            TargetRepository = $env:GITHUB_REPOSITORY
+            TestRef = $env:TEST_REF
+            Workspace = $env:TEST_DIR
+            Runner = $env:RUNNER_NAME
+            Computer = $env:COMPUTERNAME
+            ExistingGit = Test-Path -LiteralPath (Join-Path $env:TEST_DIR '.git')
+            PreviousCommit = $null
+            PreviousOrigin = $null
+            Shallow = $null
+          }
+          if ($details.ExistingGit) {
+            $details.PreviousCommit = (& git -C $env:TEST_DIR rev-parse HEAD)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot read existing checkout commit.' }
+            $details.Shallow = (& git -C $env:TEST_DIR rev-parse --is-shallow-repository)
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect existing checkout.' }
+            $remote = (& git -C $env:TEST_DIR config --get remote.origin.url)
+            if ($LASTEXITCODE -eq 0 -and $remote) {
+              $uri = $null
+              if ([uri]::TryCreate($remote.Trim(), [UriKind]::Absolute, [ref]$uri) -and $uri.Host) {
+                $details.PreviousOrigin = $uri.Scheme + '://' + $uri.Host + $uri.AbsolutePath
+              } else {
+                $details.PreviousOrigin = '(non-HTTP or local origin; not displayed)'
+              }
+            }
+          }
+          $details | ConvertTo-Json | Set-Content "$ev\repository-before.json" -Encoding UTF8
+          $stats = @(Get-NetAdapterStatistics -ErrorAction Stop | Select-Object Name, InterfaceDescription, ReceivedBytes, SentBytes)
+          if ($stats.Count -eq 0) { throw 'No network adapter counters available.' }
+          [pscustomobject]@{ TimeUtc = [DateTime]::UtcNow.ToString('o'); Adapters = $stats } |
+            ConvertTo-Json -Depth 4 | Set-Content "$ev\network-before.json" -Encoding UTF8
+
       - name: Checkout (mechanism under test)
+        id: checkout
         uses: actions/checkout@v4
+        env:
+          GIT_TRACE_PACKET: ${{ (inputs.scenario == '9' || inputs.scenario == '10' || inputs.scenario == '11') && '1' || '0' }}
         with:
           ref: ${{ inputs.test_ref }}
-          fetch-depth: 1
+          fetch-depth: 0
           clean: true
           show-progress: true
 
-      - name: Compare, verify and report
+      - name: Record network after checkout
+        if: ${{ always() && (inputs.scenario == '9' || inputs.scenario == '10' || inputs.scenario == '11') && steps.checkout.outcome != 'skipped' }}
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
         run: |
-          . (Join-Path $env:RUNNER_TEMP 'snapshot.ps1')
-          $ev = Join-Path $env:RUNNER_TEMP 'evidence'
+          $ErrorActionPreference = 'Stop'
+          $ev = $env:EVIDENCE
+          if (-not (Test-Path "$ev\network-before.json")) {
+            Write-Error 'Missing before-checkout counters; network comparison unavailable.'
+          }
+          $stats = @(Get-NetAdapterStatistics -ErrorAction Stop | Select-Object Name, InterfaceDescription, ReceivedBytes, SentBytes)
+          if ($stats.Count -eq 0) { throw 'No network adapter counters available.' }
+          $end = [DateTime]::UtcNow
+          [pscustomobject]@{ TimeUtc = $end.ToString('o'); Adapters = $stats } |
+            ConvertTo-Json -Depth 4 | Set-Content "$ev\network-after.json" -Encoding UTF8
+          $beforeNet = Get-Content "$ev\network-before.json" -Raw | ConvertFrom-Json
+          $afterNet = Get-Content "$ev\network-after.json" -Raw | ConvertFrom-Json
+          $startUtc = ([datetime]$beforeNet.TimeUtc).ToUniversalTime()
+          $endUtc = ([datetime]$afterNet.TimeUtc).ToUniversalTime()
+          $elapsed = [math]::Round(($endUtc - $startUtc).TotalSeconds, 3)
+          $lines = @(
+            '## Checkout-window network evidence'
+            ''
+            "**Checkout outcome:** $env:CHECKOUT_OUTCOME"
+            "**Start UTC:** $($startUtc.ToString('o'))  **End UTC:** $($endUtc.ToString('o'))"
+            "**Measurement window:** $elapsed seconds (includes step overhead; see the checkout step for its duration)"
+            'Counters cover whole adapters, not Git alone. Other processes, runner traffic, proxies and VPNs may contribute. Do not sum overlapping physical and virtual adapters.'
+            ''
+            '| Adapter | Received bytes | Sent bytes | Status |'
+            '|---|---:|---:|---|'
+          )
+          $old = @{}; foreach ($item in $beforeNet.Adapters) { $old[$item.Name] = $item }
+          $new = @{}; foreach ($item in $afterNet.Adapters) { $new[$item.Name] = $item }
+          foreach ($name in (@($old.Keys) + @($new.Keys) | Sort-Object -Unique)) {
+            $bNet = $old[$name]; $aNet = $new[$name]
+            $received = '-'; $sent = '-'; $status = 'Unavailable: adapter added or removed'
+            if ($bNet -and $aNet -and $bNet.InterfaceDescription -eq $aNet.InterfaceDescription -and
+                $null -ne $bNet.ReceivedBytes -and $null -ne $bNet.SentBytes -and
+                $null -ne $aNet.ReceivedBytes -and $null -ne $aNet.SentBytes) {
+              $rx = [decimal]$aNet.ReceivedBytes - [decimal]$bNet.ReceivedBytes
+              $tx = [decimal]$aNet.SentBytes - [decimal]$bNet.SentBytes
+              if ($rx -ge 0 -and $tx -ge 0) {
+                $received = $rx.ToString('0'); $sent = $tx.ToString('0'); $status = 'Estimated'
+              } else { $status = 'Unavailable: counter decreased or reset' }
+            }
+            $safeName = $name.Replace('|', '\|')
+            $lines += "| $safeName | $received | $sent | $status |"
+          }
+          $lines += ''
+          $lines += 'Choose the active network path; the interval includes Actions step overhead. Packet traces in the checkout log show negotiation, not byte totals or a list of downloaded files.'
+          $lines | Set-Content "$ev\network-summary.md" -Encoding UTF8
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+          $lines | ForEach-Object { Write-Host $_ }
+
+      - name: Compare, verify and report
+        if: ${{ inputs.scenario != '9' && inputs.scenario != '10' && inputs.scenario != '11' }}
+        run: |
+          . (Join-Path $env:EVIDENCE 'snapshot.ps1')
+          $ev = $env:EVIDENCE
 
           # 1. Before/after file comparison (what was written on disk)
           $after = @(Get-Snapshot $env:TEST_DIR)
@@ -169,7 +273,7 @@ jobs:
           $status | Set-Content "$ev\git-status.txt"
           Pop-Location
 
-          # 3. Data transferred into the local Git object store
+          # 3. Object store size, not network transfer
           $kibBefore = [long](Get-Content "$ev\before-objects-kib.txt")
           $kibAfter  = Get-ObjectStoreKiB $env:TEST_DIR
           $kibDelta  = $kibAfter - $kibBefore
@@ -177,23 +281,32 @@ jobs:
           # 4. Expected result = files that differ between the previous and the new commit (from Git, not hard-coded)
           $srcOk = (@($srcCheck | Where-Object { -not $_.Match }).Count -eq 0) -and ($obsolete.Count -eq 0) -and ($status.Count -eq 0)
           $prevHead = (Get-Content "$ev\before-head.txt" | Select-Object -First 1).Trim()
+          $inconclusive = $false
           if ($env:SCENARIO -eq '1') {
             $selOk = $true
-            $expectedText = if ($before.Count -eq 0) { 'Initial download into an empty workspace' } else { 'Existing workspace baseline; NOT a first-time-download test' }
+            $expectedText = if ($before.Count -eq 0 -and $prevHead -eq 'none') { 'Baseline: no files or .git were recorded before checkout' } else { 'Existing workspace baseline; NOT a first-time-download test' }
           } elseif ($prevHead -eq 'none') {
             $selOk = $false
+            $inconclusive = $true
             $expectedText = 'Previous repository is missing: restart with scenario 1'
           } else {
-            $diff = @(git -C $env:TEST_DIR -c core.quotePath=false diff --no-renames --name-only $prevHead HEAD)
-            if ($LASTEXITCODE -ne 0) { throw "Could not diff $prevHead..HEAD; no valid incremental verdict is possible." }
-            $exp = @($diff | Where-Object { $_ } | ForEach-Object { $_.Replace('/', '\') } | Sort-Object)
-            $got = @($changed.Path | Sort-Object)
-            $selOk = (($exp -join '|') -eq ($got -join '|'))
-            $expectedText = if ($exp.Count) { "files changed in commits $($prevHead.Substring(0,7))..$($head.Substring(0,7)): " + ($exp -join ', ') } else { 'No files changed (same commit)' }
-            $md0 = @("Expected (from Git commit diff): $($exp -join ', ')", "Actually changed on SidePC: $($got -join ', ')")
-            $md0 | ForEach-Object { Write-Host $_ }
+            & git -C $env:TEST_DIR cat-file -e "$prevHead^{commit}" 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              $selOk = $false
+              $inconclusive = $true
+              $expectedText = 'Previous commit is not available in the new checkout; commit comparison is inconclusive.'
+            } else {
+              $diff = @(git -C $env:TEST_DIR -c core.quotePath=false diff --no-renames --name-only $prevHead HEAD)
+              if ($LASTEXITCODE -ne 0) { throw "Could not diff previous and current commits." }
+              $exp = @($diff | Where-Object { $_ } | ForEach-Object { $_.Replace('/', '\') } | Sort-Object)
+              $got = @($changed.Path | Sort-Object)
+              $selOk = (($exp -join '|') -eq ($got -join '|'))
+              $expectedText = if ($exp.Count) { "Files changed between commit trees $($prevHead.Substring(0,7))..$($head.Substring(0,7)): " + ($exp -join ', ') } else { 'No differences between the two commit trees' }
+              $md0 = @("Expected (from Git commit diff): $($exp -join ', ')", "Actually changed on SidePC: $($got -join ', ')")
+              $md0 | ForEach-Object { Write-Host $_ }
+            }
           }
-          $verdict = if ($selOk -and $srcOk) { 'PASS' } else { 'FAIL' }
+          $verdict = if ($inconclusive) { 'INCONCLUSIVE' } elseif ($selOk -and $srcOk) { 'PASS' } else { 'FAIL' }
 
           # 5. Report
           $count = { param($s) @($rows | Where-Object Status -eq $s).Count }
@@ -202,6 +315,7 @@ jobs:
           $md += ""
           $md += "Runner: $env:RUNNER_NAME ($env:COMPUTERNAME)  Commit: $head  Previous: $(Get-Content "$ev\before-head.txt")"
           $md += "Workspace: $env:TEST_DIR (full repository checkout; Git internals excluded)"
+          $md += "Target repository: $env:GITHUB_REPOSITORY; test ref: $env:TEST_REF"
           $md += "Object-store size change is NOT a measurement of network bytes transferred. File hashes/timestamps describe disk state, not network traffic."
           $md += ""
           $md += "| Files before | Files after | Added | Removed | Content changed | Rewritten, same content | Untouched | Git object-store size delta (KiB) |"
@@ -242,9 +356,74 @@ jobs:
           $md | ForEach-Object { Write-Host $_ }
           if ($verdict -ne 'PASS') { exit 1 }
 
+      - name: Report network scenario repository comparison
+        if: ${{ always() && (inputs.scenario == '9' || inputs.scenario == '10' || inputs.scenario == '11') && steps.checkout.outcome == 'success' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ev = $env:EVIDENCE
+          $previous = Get-Content "$ev\repository-before.json" -Raw | ConvertFrom-Json
+          $head = (& git -C $env:TEST_DIR rev-parse HEAD)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read checked-out commit.' }
+          $shallow = (& git -C $env:TEST_DIR rev-parse --is-shallow-repository)
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect checked-out repository.' }
+          $comparison = if (-not $previous.PreviousCommit) { 'No previous Git commit recorded.' }
+                        elseif ($previous.PreviousCommit -eq $head) { 'Same commit as before checkout.' }
+                        else { 'Commit differs from before checkout.' }
+          $scenarioResult = 'Baseline recorded; first-download status depends on the previous workspace and checkout log.'
+          $ancestry = 'Not checked.'
+          if ($previous.PreviousCommit) {
+            & git -C $env:TEST_DIR cat-file -e "$($previous.PreviousCommit)^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $diff = @(& git -C $env:TEST_DIR -c core.quotePath=false diff --name-status --no-renames $previous.PreviousCommit $head)
+              if ($LASTEXITCODE -ne 0) { throw 'Cannot compare commit trees.' }
+              $diff | Set-Content "$ev\commit-tree-changes.txt" -Encoding UTF8
+              & git -C $env:TEST_DIR merge-base --is-ancestor $previous.PreviousCommit $head
+              if ($LASTEXITCODE -eq 0) {
+                $count = (& git -C $env:TEST_DIR rev-list --count "$($previous.PreviousCommit)..$head")
+                if ($LASTEXITCODE -ne 0) { throw 'Cannot count reachable commits.' }
+                $ancestry = "$count reachable commit(s) since the previous commit."
+              } elseif ($LASTEXITCODE -eq 1) {
+                $ancestry = 'Previous commit is not known to be an ancestor; shallow history or divergent histories may prevent comparison.'
+                $global:LASTEXITCODE = 0
+              } else { throw 'Cannot check commit ancestry.' }
+            } else {
+              $ancestry = 'Previous commit is unavailable after checkout; ancestry and tree comparison are inconclusive.'
+              $global:LASTEXITCODE = 0
+            }
+          }
+          if ($env:SCENARIO -eq '10') {
+            $scenarioResult = if (-not $previous.PreviousCommit) { 'INCONCLUSIVE: no previous commit.' }
+                              elseif ($previous.PreviousCommit -eq $head) { 'Same-commit condition MET.' }
+                              else { 'Same-commit condition NOT MET; rerun without changing the branch or workspace.' }
+          } elseif ($env:SCENARIO -eq '11') {
+            $scenarioResult = if ($null -eq $count) { 'INCONCLUSIVE: cannot establish the number of commits from this shallow checkout.' }
+                              elseif ([int]$count -in @(3, 4)) { "3-4 commit condition MET: $count reachable commits." }
+                              else { "3-4 commit condition NOT MET: $count reachable commits." }
+          }
+          $lines = @(
+            "## Network scenario $env:SCENARIO - repository evidence"
+            ""
+            "**Condition:** $scenarioResult"
+            "**Target repository:** $env:GITHUB_REPOSITORY"
+            "**Requested ref:** $env:TEST_REF"
+            "**Workspace:** $env:TEST_DIR"
+            "**Previous .git:** $($previous.ExistingGit)"
+            "**Previous origin:** $($previous.PreviousOrigin)"
+            "**Previous commit:** $($previous.PreviousCommit)"
+            "**Checked-out commit:** $head"
+            "**Previous shallow:** $($previous.Shallow); **current shallow:** $shallow"
+            "**Comparison:** $comparison"
+            "**Ancestry:** $ancestry"
+            ""
+            'The commit-tree change list, when available, is not a network transfer list. A matching commit or origin does not prove which objects were downloaded.'
+          )
+          $lines | Set-Content "$ev\repository-summary.md" -Encoding UTF8
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding UTF8
+          $lines | ForEach-Object { Write-Host $_ }
+
       - name: Upload evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: incremental-evidence-scenario-${{ inputs.scenario }}-run-${{ github.run_number }}
-          path: ${{ runner.temp }}\evidence
+          path: ${{ env.EVIDENCE }}

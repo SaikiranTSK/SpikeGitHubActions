@@ -66,6 +66,7 @@ if /I "%COMPUTERNAME:~0,2%"=="CN" (
 echo Share Path : %PathToShare%"
 set "PathToShareWithSutAndPDC=%PathToShare%%pdcVersion%\"
 set "ResultViewerURL=http://igts-resultviewer.ta.philips.com/#/testrun/"
+set "NewResultViewerURL=https://ingbtcpic5dt405.code1.emi.philips.com:18093/ResultViewer/testrun/"
 
 if /I "%batchName:MainlineDaily=%" NEQ "%batchName%" (
     set "fileName=MainlineTeamDailyTests_%batchName:MainlineDaily=%_%fullstamp%"
@@ -90,6 +91,9 @@ echo "Find the report at {[ %FullPathWithDateAndBatch% ]}"
 
 echo [InternetShortcut] >"%FullPathWithDateAndBatch%\LinkToResultViewer.url"
 echo URL=%ResultViewerURL%%URLExtension% >>"%FullPathWithDateAndBatch%\LinkToResultViewer.url"
+
+echo [InternetShortcut] >"%FullPathWithDateAndBatch%\LinkToNewResultViewer.url"
+echo URL=%NewResultViewerURL%%URLExtension% >>"%FullPathWithDateAndBatch%\LinkToNewResultViewer.url"
 
 endlocal
 GOTO:EOF

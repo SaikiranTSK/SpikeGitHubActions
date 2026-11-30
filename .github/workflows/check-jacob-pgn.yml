@@ -1,0 +1,17 @@
+name: Check Jacob PGN interface
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: [self-hosted, Windows, JacobVanCampen-VTM]
+    steps:
+      - name: Show hostname and IPv4 interfaces
+        shell: powershell
+        run: |
+          hostname
+          Get-NetIPAddress -AddressFamily IPv4 |
+            Select-Object InterfaceAlias, IPAddress

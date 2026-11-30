@@ -1,0 +1,20 @@
+name: Side PC artifact test
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  create-message:
+    runs-on: windows-latest
+    steps:
+      - name: Create test message
+        shell: pwsh
+        run: '"Hello from GitHub Actions" | Set-Content probe-message.txt -Encoding utf8'
+
+      - name: Upload test message
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidepc-test-${{ github.run_id }}
+          path: probe-message.txt

@@ -1,0 +1,63 @@
+name: Request Side PC diagnostics
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Exact inventory system name or ALL
+        type: string
+        required: true
+        default: ALL
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  request:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify both initiating administrators
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          for user in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid initiating user."; exit 1; }
+            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$user/permission" --jq .permission) || {
+              echo "::error::Unable to verify administrator access."; exit 1;
+            }
+            [[ "$permission" == admin ]] || { echo "::error::Both initiators must be administrators."; exit 1; }
+          done
+      - name: Prepare request
+        shell: pwsh
+        env:
+          SYSTEM_NAME: ${{ inputs.system_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Re-runs are not supported.' }
+          $name = $env:SYSTEM_NAME.Trim()
+          if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9 _-]{0,99}$') { throw 'Invalid SystemName.' }
+          @{ run_id = $env:GITHUB_RUN_ID; system_name = $name } |
+            ConvertTo-Json -Compress | Set-Content -LiteralPath 'diagnostics-request.json' -Encoding utf8
+      - name: Upload request
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidepc-diagnostics-${{ github.run_id }}
+          path: diagnostics-request.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish pending status
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" `
+            -f state=pending -f "context=sidepc-diagnostics/$env:GITHUB_RUN_ID" `
+            -f "description=Awaiting Side PC diagnostics service" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish pending status.' }

@@ -220,6 +220,10 @@ set ServiceWorkFlowBatch02SequioaTestsJobName=ServiceWorkflowBatch02_Sequioa
 set ServiceWorkFlowBatch02SequioaTestsDll="C:\Program Files (x86)\FAST\FAST.SystemTests.ServiceWorkFlow.dll"
 set ServiceWorkFlowBatch02SequioaTestsIncludeCategories="Test.PreLoop.Generic,Test.Batch.MainlineDailyRegression02,Test.PostLoop.Generic"
 
+set ServiceWorkFlowmasterBatch01TestsJobName=ServiceWorkflowmasterBatch01_Main
+set ServiceWorkFlowmasterBatch01TestsDll="C:\Program Files (x86)\FAST\FAST.SystemTests.ServiceWorkFlow.dll"
+set ServiceWorkFlowmasterBatch01TestsIncludeCategories="Test.PreLoop.Generic,Test.Batch.MainlineMasterRegression01,Test.PostLoop.Generic"
+
 set ServiceWorkFlowForNightly=SWFNightlyRun
 set ServiceWorkFlowForNightlyTestsDll="C:\Program Files (x86)\FAST\FAST.SystemTests.ServiceWorkFlow.dll"
 set ServiceWorkFlowForNightlyTestsIncludeCategories="Test.PreLoop.Generic,FlaUIKeywordNightlyBatch,Test.PostLoop.Generic"
@@ -350,12 +354,9 @@ if %1==%acceptanceTestJobName% (
     ) else if "%majorVersion%"=="3" (
         setlocal enabledelayedexpansion
         call :buildWhereClause %acceptanceTestIncludeCategories% "VirtualAzurionOnly"
-        %nunitExecutable% %acceptanceTestDll% --where "!whereClause!" --result="%nunitOutputFolder%\TestResult.xml;format=nunit3" --result="%nunitOutputFolder%\TestResult_Nunit2.xml;format=nunit2" 
+        %nunitExecutable% %acceptanceTestDll% --where "!whereClause!" --result="%nunitOutputFolder%\TestResult.xml;format=nunit3" 
         endlocal
     )
-    echo "Generate Specflow Report"
-    REM only supported for the Acceptance test
-    call "%~dp0generate_specflow_report.cmd" "%majorVersion%"
 ) else if %1==%reliabilityTestJobName% (
     if "%majorVersion%"=="2" (
         %nunitExecutable% /work:%nunitOutputFolder% %reliabilityTestDll% /include:%reliabilityTestIncludeCategories%
@@ -862,6 +863,15 @@ if %1==%acceptanceTestJobName% (
         setlocal enabledelayedexpansion
         call :buildWhereClause %ServiceWorkFlowBatch02SequioaTestsIncludeCategories%
         %nunitExecutable% %ServiceWorkFlowBatch02SequioaTestsDll% --where "!whereClause!" --result="%nunitOutputFolder%\TestResult.xml;format=nunit3"
+        endlocal
+    )
+) else if %1==%ServiceWorkFlowmasterBatch01TestsJobName% (
+    if "%majorVersion%"=="2" (
+        %nunitExecutable% /work:%nunitOutputFolder% %ServiceWorkFlowmasterBatch01TestsDll% /include:%ServiceWorkFlowmasterBatch01TestsIncludeCategories%
+    ) else (
+        setlocal enabledelayedexpansion
+        call :buildWhereClause %ServiceWorkFlowmasterBatch01TestsIncludeCategories%
+        %nunitExecutable% %ServiceWorkFlowmasterBatch01TestsDll% --where "!whereClause!" --result="%nunitOutputFolder%\TestResult.xml;format=nunit3"
         endlocal
     )
 ) else if %1==%ServiceWorkFlowForNightly% (

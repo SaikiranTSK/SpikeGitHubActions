@@ -1,0 +1,23 @@
+name: Code Hub domain check
+
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    steps:
+      - name: Check domain and DNS
+        shell: powershell
+        run: |
+          Get-CimInstance Win32_ComputerSystem |
+            Format-List Name, Domain, PartOfDomain
+          Resolve-DnsName "_kerberos._tcp.code1.emi.philips.com" -Type SRV
+          Resolve-DnsName "_ldap._tcp.dc._msdcs.code1.emi.philips.com" -Type SRV
+
+      - name: Check domain controller discovery
+        if: always()
+        shell: powershell
+        run: |
+          nltest /dsgetdc:code1.emi.philips.com /force
+          Write-Host "nltest exit code: $LASTEXITCODE"

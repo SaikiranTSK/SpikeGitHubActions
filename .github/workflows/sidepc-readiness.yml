@@ -1,0 +1,719 @@
+# Prerequisites (must be authorized before dispatch):
+# - Protect main, this workflow, the inventory and both environments; restrict
+#   environments to main and configure required reviewers. Trusted Code Hub
+#   runners need private routing, domain/DNS/KDC and approved WinRM access.
+# - In the existing inventory, review name, host and username, approve the
+#   target, and set its approved winrmPort, winrmTransport and
+#   winrmAuthentication. HTTP requires Kerberos; Negotiate requires HTTPS.
+# - Set SIDEPC_PASSWORD in each protected environment as appropriate.
+# - Token delivery is opt-in. Security and the target owner must approve actual
+#   token issuance/transmission and review PowerShell/WinRM and endpoint logging,
+#   transcripts, access and retention on both hosts. PSRP parameters and memory
+#   can be captured; masking is not sufficient. Never disable mandatory logging.
+#   Only then set SIDEPC_TOKEN_DELIVERY_AUTHORIZED=true and the scoped repository
+#   Administration read/write RUNNER_REGISTRATION_PAT in sidepc-readiness-token.
+# The PAT stays on Code Hub. No installation or registration is performed.
+# A successful token receipt does not prove installation or registration.
+# SSH diagnostics run independently for Bhargava_BLR only. Obtain owner approval
+# for TCP 22, and separately approve login and the echo before ssh_authenticate.
+# Set SIDEPC_SSH_HOST_KEY_SHA256 to an independently verified host fingerprint
+# and SIDEPC_PASSWORD for that SSH account; never trust an observed network key.
+# SSH tests use a separate Code Hub runner and can see different network paths.
+# Review setup-python/Paramiko and use an approved package source.
+name: Side PC direct connectivity and token check
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Exact approved Side PC inventory name
+        required: true
+        type: string
+      token_delivery:
+        description: Request separately authorized real registration-token delivery check
+        type: boolean
+        default: false
+      ssh_authenticate:
+        description: Attempt one SSH password login and harmless echo (Bhargava only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  readiness:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    environment: sidepc-readiness
+    timeout-minutes: 15
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { throw 'GitHub token is missing.' }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiating user.' }
+            try {
+              $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+            } catch {
+              throw 'Could not verify repository administrator access using the GitHub API.'
+            }
+            if ($null -eq $result -or $result.permission -cne 'admin') {
+              throw 'Both initiators must be verified repository administrators.'
+            }
+          }
+      - name: Check out reviewed inventory
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: SidePC-Runner-Deployment/sidepc-inventory.json
+          sparse-checkout-cone-mode: false
+      - name: Check direct connectivity
+        shell: powershell
+        env:
+          SIDEPC_SYSTEM_NAME: ${{ inputs.system_name }}
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          SIDEPC_CHECK_TOKEN: 'false'
+        run: &readiness-script |
+          $ErrorActionPreference = 'Stop'
+          Set-StrictMode -Version Latest
+          $TokenDelivery = $env:SIDEPC_CHECK_TOKEN -ceq 'true'
+          $deploymentDirectory = Join-Path $env:GITHUB_WORKSPACE 'SidePC-Runner-Deployment'
+          $stage = 'Configuration'
+          $session = $null
+          $token = $null
+          $headers = $null
+          try {
+              if ($env:GITHUB_REPOSITORY -cne 'philips-internal/STA-jenkinsToGithubActions') {
+                  throw 'Incorrect repository.'
+              }
+              foreach ($key in @('SIDEPC_SYSTEM_NAME', 'SIDEPC_PASSWORD')) {
+                  if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) {
+                      throw "Missing $key."
+                  }
+              }
+              if ($TokenDelivery -and ($env:SIDEPC_TOKEN_DELIVERY_AUTHORIZED -cne 'true' -or
+                  [string]::IsNullOrWhiteSpace($env:RUNNER_REGISTRATION_PAT))) {
+                  throw 'Token delivery is not authorized or its credential is missing.'
+              }
+              $name = $env:SIDEPC_SYSTEM_NAME.Trim()
+              if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9 _-]{0,99}$') { throw 'Invalid system name.' }
+              $inventory = @(foreach ($item in (Get-Content -LiteralPath (Join-Path $deploymentDirectory 'sidepc-inventory.json') -Raw | ConvertFrom-Json)) {
+                  $item
+              })
+              $entries = @($inventory | Where-Object { $_.name -ieq $name })
+              if ($entries.Count -ne 1 -or $entries[0].approved -isnot [bool] -or -not $entries[0].approved) {
+                  throw 'System name must match exactly one approved entry.'
+              }
+              $entry = $entries[0]
+              foreach ($property in @('host', 'username', 'winrmPort', 'winrmTransport', 'winrmAuthentication')) {
+                  if ($null -eq $entry.PSObject.Properties[$property]) { throw "Inventory is missing $property." }
+              }
+              $name = [string]$entry.name
+              $hostName = [string]$entry.host
+              $username = [string]$entry.username
+              $port = 0
+              if ($hostName -notmatch '^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$' -or
+                  [string]::IsNullOrWhiteSpace($username) -or
+                  -not [int]::TryParse([string]$entry.winrmPort, [ref]$port) -or $port -lt 1 -or $port -gt 65535) {
+                  throw 'Invalid approved host, username or WinRM port.'
+              }
+              $transport = [string]$entry.winrmTransport
+              $authentication = [string]$entry.winrmAuthentication
+              if ($transport -notin @('http', 'https') -or $authentication -notin @('Kerberos', 'Negotiate') -or
+                  ($transport -ieq 'http' -and $authentication -ine 'Kerberos')) {
+                  throw 'Invalid approved WinRM transport or authentication.'
+              }
+              Write-Output 'PASS: approved inventory and configuration.'
+
+              $stage = 'DNS lookup'
+              Write-Output ("Diagnostic UTC: {0}" -f [datetime]::UtcNow.ToString('o'))
+              Write-Output "Target hostname: $hostName"
+              try {
+                  $addresses = @([System.Net.Dns]::GetHostAddresses($hostName))
+              } catch {
+                  $dnsException = $_.Exception
+                  if ($dnsException.InnerException -is [System.Net.Sockets.SocketException]) {
+                      $dnsException = $dnsException.InnerException
+                  }
+                  if ($dnsException -is [System.Net.Sockets.SocketException]) {
+                      Write-Output ("DNS lookup failed; socket error: {0} ({1})." -f $dnsException.SocketErrorCode, $dnsException.NativeErrorCode)
+                  } else {
+                      Write-Output ("DNS lookup failed; category: {0}." -f $_.CategoryInfo.Category)
+                  }
+                  throw
+              }
+              if ($addresses.Count -eq 0) { throw 'No addresses returned.' }
+              foreach ($address in $addresses) {
+                  Write-Output ("DNS answer: {0}" -f $address.IPAddressToString)
+              }
+              Write-Output 'PASS: DNS lookup.'
+
+              # Gateway DNS is context for networking staff, not proof of the actual NAT source.
+              try {
+                  $gatewayAddresses = @([System.Net.Dns]::GetHostAddresses('pgn-gw.runners.internal.philips'))
+                  foreach ($address in $gatewayAddresses) {
+                      Write-Output ("PGN gateway DNS answer: {0}" -f $address.IPAddressToString)
+                  }
+                  if ($gatewayAddresses.Count -eq 0) { Write-Output 'WARNING: PGN gateway DNS returned no addresses.' }
+              } catch {
+                  Write-Output 'WARNING: PGN gateway DNS lookup failed; actual NAT source must be confirmed by networking.'
+              }
+              Write-Output 'Gateway DNS and runner source address do not establish the actual source after NAT.'
+
+              $stage = 'TCP connection'
+              $tcpCurrent = $false
+              $tcpCurrentChecked = $false
+              try {
+                  $tcpResult = Test-NetConnection -ComputerName $hostName -Port $port -InformationLevel Detailed -WarningAction SilentlyContinue -ErrorAction Stop
+                  $tcpCurrent = [bool]$tcpResult.TcpTestSucceeded
+                  $tcpCurrentChecked = $true
+                  Write-Output ("TCP target selected by Windows: {0}:{1}" -f $tcpResult.RemoteAddress, $port)
+                  Write-Output ("Runner source before NAT: {0}; interface: {1}" -f $tcpResult.SourceAddress, $tcpResult.InterfaceAlias)
+                  Write-Output "TCP configured port ${port}: $tcpCurrent"
+              } catch {
+                  Write-Output ("ERROR: configured-port TCP check could not run; category: {0}." -f $_.CategoryInfo.Category)
+              }
+
+              if ($port -ne 5986) {
+                  try {
+                      $httpsResult = Test-NetConnection -ComputerName $hostName -Port 5986 -InformationLevel Detailed -WarningAction SilentlyContinue -ErrorAction Stop
+                      Write-Output ("TCP target selected by Windows: {0}:5986" -f $httpsResult.RemoteAddress)
+                      Write-Output ("TCP port 5986: {0}" -f $httpsResult.TcpTestSucceeded)
+                  } catch {
+                      Write-Output ("ERROR: port 5986 TCP check could not run; category: {0}." -f $_.CategoryInfo.Category)
+                  }
+              }
+
+              if (-not $tcpCurrentChecked) { throw 'Configured-port TCP diagnostic could not run.' }
+              if (-not $tcpCurrent) {
+                  Write-Output 'TCP failed: this does not identify which firewall, route, listener, or allowlist blocked it.'
+                  Write-Output 'Ask networking to inspect the selected destination, UTC time, NAT source, policy and return path.'
+                  throw 'Configured-port TCP check failed.'
+              }
+              Write-Output 'PASS: TCP connection.'
+              
+              $stage = 'Credential preparation'
+              $password = ConvertTo-SecureString $env:SIDEPC_PASSWORD -AsPlainText -Force
+              $credential = New-Object System.Management.Automation.PSCredential($username, $password)
+              $stage = 'Direct WinRM'
+              $session = New-PSSession -ComputerName $hostName -Port $port -UseSSL:($transport -ieq 'https') `
+                  -Credential $credential -Authentication $authentication -ErrorAction Stop
+              Write-Output 'PASS: direct authenticated WinRM session.'
+
+              $stage = 'Remote sample'
+              $sample = [guid]::NewGuid().ToString()
+              $remote = Invoke-Command -Session $session -ArgumentList $sample -ErrorAction Stop -ScriptBlock {
+                  param($sampleValue)
+                  $sampleValue
+              }
+              if ($remote -cne $sample) { throw 'Remote sample did not return the expected value.' }
+              Write-Output 'PASS: harmless remote sample.'
+
+              if ($TokenDelivery) {
+                  $headers = @{
+                      Authorization = "Bearer $env:RUNNER_REGISTRATION_PAT"
+                      Accept = 'application/vnd.github+json'
+                      'X-GitHub-Api-Version' = '2022-11-28'
+                  }
+                  $baseUrl = 'https://api.github.com/repos/philips-internal/STA-jenkinsToGithubActions/actions/runners'
+                  $stage = 'Token issuance'
+                  $registration = Invoke-RestMethod -Method Post -Headers $headers -Uri "$baseUrl/registration-token" -ErrorAction Stop
+                  $token = [string]$registration.token
+                  $expiry = [datetimeoffset]::MinValue
+                  if ([string]::IsNullOrWhiteSpace($token) -or
+                      -not [datetimeoffset]::TryParse([string]$registration.expires_at, [ref]$expiry) -or
+                      $expiry -le [datetimeoffset]::UtcNow -or
+                      $expiry -gt [datetimeoffset]::UtcNow.AddMinutes(65)) { throw 'GitHub returned an invalid token expiry.' }
+                  $stage = 'Token delivery'
+                  $received = Invoke-Command -Session $session -ArgumentList $token -ErrorAction Stop -ScriptBlock {
+                      param($registrationToken)
+                      -not [string]::IsNullOrWhiteSpace($registrationToken)
+                  }
+                  if ($received -isnot [bool] -or -not $received) { throw 'Target did not confirm receipt.' }
+                  Write-Output 'PASS: GitHub issued an unexpired registration token and the target received a nonempty value in memory.'
+              }
+              Write-Output 'No runner was installed or registered.'
+          }
+          catch {
+              # Do not emit exception details: API or remoting errors can contain credentials.
+              Write-Output ("Failure category: {0}; exception HRESULT: 0x{1:X8}." -f $_.CategoryInfo.Category, ($_.Exception.HResult -band 0xffffffffL))
+              throw "FAIL: $stage. Check protected diagnostic sources without publishing secrets."
+          }
+          finally {
+              $token = $null
+              $registration = $null
+              $headers = $null
+              $credential = $null
+              $password = $null
+              if ($session) { Remove-PSSession -Session $session }
+          }
+
+  token-delivery:
+    if: inputs.token_delivery && github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    needs: readiness
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    environment: sidepc-readiness-token
+    timeout-minutes: 15
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { throw 'GitHub token is missing.' }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiating user.' }
+            try {
+              $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+            } catch {
+              throw 'Could not verify repository administrator access using the GitHub API.'
+            }
+            if ($null -eq $result -or $result.permission -cne 'admin') {
+              throw 'Both initiators must be verified repository administrators.'
+            }
+          }
+      - name: Check out reviewed inventory
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: SidePC-Runner-Deployment/sidepc-inventory.json
+          sparse-checkout-cone-mode: false
+      - name: Recheck connectivity and deliver a real token in memory
+        shell: powershell
+        env:
+          SIDEPC_SYSTEM_NAME: ${{ inputs.system_name }}
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          RUNNER_REGISTRATION_PAT: ${{ secrets.RUNNER_REGISTRATION_PAT }}
+          SIDEPC_TOKEN_DELIVERY_AUTHORIZED: ${{ vars.SIDEPC_TOKEN_DELIVERY_AUTHORIZED }}
+          SIDEPC_CHECK_TOKEN: 'true'
+        run: *readiness-script
+
+  ssh-diagnostics:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main' && inputs.system_name == 'Bhargava_BLR'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    environment: sidepc-readiness
+    timeout-minutes: 10
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
+              throw 'FAIL [Administrator verification]: GitHub token is missing.'
+          }
+          $headers = @{
+              Authorization = "Bearer $env:GH_TOKEN"
+              Accept = 'application/vnd.github+json'
+              'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+              if ($user -notmatch '^[A-Za-z0-9-]+$') {
+                  throw 'FAIL [Administrator verification]: Invalid initiator.'
+              }
+              try {
+                  $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+              } catch {
+                  throw 'FAIL [Administrator verification]: GitHub API verification failed; no target connection attempted.'
+              }
+              if ($null -eq $result -or $result.permission -cne 'admin') {
+                  throw 'FAIL [Administrator verification]: Both initiators must be repository administrators.'
+              }
+          }
+          Write-Output 'PASS [Administrator verification]'
+
+      - name: Check Bhargava SSH TCP connectivity
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostName = 'INGBTCPIC5DT152.code1.emi.philips.com'
+          $stage = 'DNS'
+          try {
+              Write-Output ("SSH diagnostic UTC: {0}" -f [datetime]::UtcNow.ToString('o'))
+              $addresses = @([System.Net.Dns]::GetHostAddresses($hostName))
+              if ($addresses.Count -eq 0) { throw 'No DNS addresses returned.' }
+              foreach ($address in $addresses) { Write-Output ("SSH DNS answer: {0}" -f $address.IPAddressToString) }
+              $stage = 'TCP 22'
+              $result = Test-NetConnection -ComputerName $hostName -Port 22 -InformationLevel Detailed -WarningAction SilentlyContinue -ErrorAction Stop
+              Write-Output ("SSH TCP target: {0}:22; runner source before NAT: {1}; interface: {2}" -f $result.RemoteAddress, $result.SourceAddress, $result.InterfaceAlias)
+              Write-Output ("SSH TCP port 22: {0}" -f $result.TcpTestSucceeded)
+              if (-not $result.TcpTestSucceeded) {
+                  Write-Output 'TCP failure does not identify which listener, firewall, allowlist or route is responsible.'
+                  throw 'SSH TCP connection failed.'
+              }
+          } catch {
+              Write-Output ("Diagnostic error category: {0}; HRESULT: 0x{1:X8}." -f $_.CategoryInfo.Category, ($_.Exception.HResult -band 0xffffffffL))
+              throw "FAIL: SSH $stage. Check network and server evidence; no password was sent."
+          }
+
+      - name: Prepare Python client
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned SSH client in an isolated environment
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $venv = Join-Path $env:RUNNER_TEMP 'sidepc-ssh-client'
+          python -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'FAIL [Client setup]: Could not create Python environment.' }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          & $python -m pip install --disable-pip-version-check --no-input --only-binary=:all: 'paramiko==4.0.0'
+          if ($LASTEXITCODE -ne 0) { throw 'FAIL [Client setup]: SSH dependency installation failed; no target connection attempted.' }
+          "SIDEPC_SSH_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Diagnose DNS, TCP, SSH, host identity, login and remote command
+        shell: powershell
+        env:
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          SIDEPC_SSH_HOST_KEY_SHA256: ${{ vars.SIDEPC_SSH_HOST_KEY_SHA256 }}
+          SIDEPC_SSH_AUTHENTICATE: ${{ inputs.ssh_authenticate }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $script = @'
+          import base64
+          import datetime
+          import hashlib
+          import hmac
+          import logging
+          import os
+          import re
+          import socket
+          import sys
+          import threading
+          import time
+          import uuid
+
+          import paramiko
+
+          HOST = "INGBTCPIC5DT152.code1.emi.philips.com"
+          PORT = 22
+          USERNAME = r"code1\nlybstqvp4-sys134"
+          TIMEOUT = 15
+          MAX_OUTPUT = 16384
+          logging.getLogger("paramiko").addHandler(logging.NullHandler())
+          logging.getLogger("paramiko").propagate = False
+
+          class DiagnosticFailure(Exception):
+              def __init__(self, code, hint):
+                  self.code = code
+                  self.hint = hint
+
+          def fail(code, hint):
+              raise DiagnosticFailure(code, hint)
+
+          def report(message):
+              now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+              print(f"{now} {message}", flush=True)
+
+          def main():
+              stage = "Configuration"
+              client_socket = None
+              transport = None
+              channel = None
+              password = os.environ.pop("SIDEPC_PASSWORD", "")
+              request_timed_out = threading.Event()
+              try:
+                  if (os.environ.get("GITHUB_REPOSITORY") !=
+                          "philips-internal/STA-jenkinsToGithubActions" or
+                          os.environ.get("GITHUB_REF") != "refs/heads/main"):
+                      fail("UNAPPROVED_CONTEXT", "Run only in the intended repository on main.")
+                  expected = os.environ.get("SIDEPC_SSH_HOST_KEY_SHA256", "").strip()
+                  report("PASS [Configuration]")
+                  report(f"Target: {HOST}, TCP {PORT}; no token or installation operations.")
+
+                  stage = "DNS"
+                  report("START [DNS]")
+                  addresses = socket.getaddrinfo(HOST, PORT, type=socket.SOCK_STREAM)
+                  unique = []
+                  seen = set()
+                  for family, kind, protocol, _, address in addresses:
+                      identity = (family, address)
+                      if identity not in seen:
+                          seen.add(identity)
+                          unique.append((family, kind, protocol, address))
+                  if not unique:
+                      fail("DNS_NO_ADDRESSES", "Check the target record and Code Hub internal DNS.")
+                  for _, _, _, address in unique:
+                      report(f"DNS answer: {address[0]}")
+                  report("PASS [DNS]: resolution succeeded; verify these are the intended target addresses.")
+
+                  stage = "TCP"
+                  report("START [TCP]")
+                  for family, kind, protocol, address in unique:
+                      candidate = socket.socket(family, kind, protocol)
+                      try:
+                          candidate.settimeout(TIMEOUT)
+                          candidate.connect(address)
+                      except OSError as error:
+                          code = getattr(error, "winerror", None) or error.errno
+                          report(f"TCP attempt to {address[0]}:{PORT} failed; "
+                                 f"numeric_error={code}; timeout={isinstance(error, TimeoutError)}")
+                          candidate.close()
+                      else:
+                          client_socket = candidate
+                          break
+                  if client_socket is None:
+                      fail("TCP_UNREACHABLE",
+                           "No TCP connection established. Check approved PGN access, "
+                           "resolved destination, firewall, listener and return routing.")
+                  report(f"PASS [TCP]: peer={client_socket.getpeername()[0]}:{PORT}; "
+                         f"local_pre_NAT_address={client_socket.getsockname()[0]}. "
+                         "The network team must identify the actual PGN/NAT source.")
+
+                  stage = "SSH negotiation"
+                  report("START [SSH negotiation]")
+                  transport = paramiko.Transport(client_socket)
+                  transport.banner_timeout = TIMEOUT
+                  transport.auth_timeout = TIMEOUT
+                  transport.channel_timeout = TIMEOUT
+                  transport.start_client(timeout=TIMEOUT)
+                  if not transport.is_active():
+                      fail("SSH_NEGOTIATION_FAILED",
+                           "TCP succeeded but SSH protocol negotiation or key exchange failed.")
+                  server_key = transport.get_remote_server_key()
+                  report("PASS [SSH negotiation]: SSH protocol and key exchange completed.")
+
+                  if os.environ.get("SIDEPC_SSH_AUTHENTICATE", "false").lower() != "true":
+                      report("SKIP [SSH host identity, login and remote command]: "
+                             "ssh_authenticate is false; no password was sent.")
+                      return 0
+
+                  stage = "Host identity"
+                  actual = "SHA256:" + base64.b64encode(
+                      hashlib.sha256(server_key.asbytes()).digest()
+                  ).decode("ascii").rstrip("=")
+                  report(f"Presented host-key type={server_key.get_name()}; fingerprint={actual}")
+                  if not re.fullmatch(r"SHA256:[A-Za-z0-9+/]{43}", expected):
+                      fail("HOST_KEY_PIN_MISSING_OR_INVALID",
+                           "Password was NOT sent. Set the independently verified SHA256 host-key fingerprint.")
+                  if not hmac.compare_digest(actual, expected):
+                      fail("HOST_KEY_MISMATCH",
+                           "Password was NOT sent. Independently verify the endpoint and "
+                           "its negotiated host key; do not copy this run's fingerprint into trust.")
+                  report("PASS [Host identity]: key matches the independently configured fingerprint.")
+
+                  stage = "Password authentication"
+                  if not password.strip():
+                      fail("PASSWORD_MISSING", "Set SIDEPC_PASSWORD in sidepc-readiness.")
+                  report("START [Password authentication]: one attempt, no fallback.")
+                  transport.auth_password(USERNAME, password, fallback=False)
+                  password = None
+                  if not transport.is_authenticated():
+                      fail("AUTH_INCOMPLETE", "SSH login did not complete; check the server authentication policy.")
+                  report("PASS [Password authentication]")
+
+                  stage = "SSH session channel"
+                  report("START [SSH session channel]")
+                  channel = transport.open_session(timeout=TIMEOUT)
+                  report("PASS [SSH session channel]")
+
+                  stage = "Remote command request"
+                  marker = "SIDEPC_SSH_" + uuid.uuid4().hex
+
+                  def expire_request():
+                      request_timed_out.set()
+                      channel.close()
+
+                  timer = threading.Timer(TIMEOUT, expire_request)
+                  timer.daemon = True
+                  timer.start()
+                  try:
+                      channel.exec_command("echo " + marker)
+                  finally:
+                      timer.cancel()
+                  if request_timed_out.is_set():
+                      fail("COMMAND_REQUEST_TIMEOUT", "The server did not acknowledge the command in time.")
+                  report("PASS [Remote command request]")
+
+                  stage = "Remote command result"
+                  deadline = time.monotonic() + TIMEOUT
+                  stdout = bytearray()
+                  stderr = bytearray()
+                  while True:
+                      if time.monotonic() >= deadline:
+                          fail("COMMAND_RESULT_TIMEOUT",
+                               "No completed echo result within the time limit. "
+                               "Check server shell/ForceCommand and SFTP-only restrictions.")
+                      if channel.recv_ready():
+                          stdout.extend(channel.recv(4096))
+                      if channel.recv_stderr_ready():
+                          stderr.extend(channel.recv_stderr(4096))
+                      if len(stdout) + len(stderr) > MAX_OUTPUT:
+                          fail("COMMAND_OUTPUT_LIMIT", "Unexpectedly large output; output was not logged.")
+                      if (channel.exit_status_ready() and not channel.recv_ready()
+                              and not channel.recv_stderr_ready()):
+                          break
+                      time.sleep(0.05)
+                  status = channel.recv_exit_status()
+                  if status != 0:
+                      fail("COMMAND_NONZERO_EXIT",
+                           f"Remote exit status={status}; output withheld. Check the server's command policy.")
+                  if stdout.decode("utf-8", errors="replace").strip() != marker or stderr:
+                      fail("COMMAND_RESPONSE_MISMATCH",
+                           "Echo did not return exactly the expected marker with empty stderr. "
+                           "Check shell configuration or a forced/SFTP-only command; output withheld.")
+                  report("PASS [Remote command result]: exact echo marker received; exit status 0.")
+                  report("SUCCESS: verified SSH identity, password login and harmless remote command. "
+                         "No token was generated and no runner was installed or registered.")
+                  return 0
+              except DiagnosticFailure as error:
+                  report(f"FAIL [{stage}] code={error.code}. {error.hint}")
+                  return 1
+              except paramiko.BadAuthenticationType as error:
+                  known = {"password", "publickey", "keyboard-interactive", "gssapi-with-mic",
+                           "gssapi-keyex", "none"}
+                  allowed = sorted(set(error.allowed_types) & known)
+                  report(f"FAIL [{stage}] code=PASSWORD_METHOD_NOT_OFFERED; "
+                         f"recognized_offered_methods={','.join(allowed) or 'none'}. "
+                         "The server does not offer direct password authentication. No fallback attempted.")
+                  return 1
+              except paramiko.AuthenticationException:
+                  report(f"FAIL [{stage}] code=AUTH_REJECTED. Check the account, password, "
+                         "AllowUsers/Match policy, account state and required authentication factors. "
+                         "This does not prove the password alone is wrong.")
+                  return 1
+              except paramiko.ChannelException as error:
+                  report(f"FAIL [{stage}] code=SESSION_CHANNEL_REJECTED; ssh_code={int(error.code)}. "
+                         "Login succeeded but the server rejected the session channel.")
+                  return 1
+              except socket.gaierror as error:
+                  report(f"FAIL [{stage}] code=DNS_RESOLUTION_ERROR; numeric_error={error.errno}. "
+                         "Check internal DNS and the target record.")
+                  return 1
+              except TimeoutError:
+                  report(f"FAIL [{stage}] code=TIMEOUT. The operation did not complete within its timeout.")
+                  return 1
+              except paramiko.ssh_exception.IncompatiblePeer:
+                  report(f"FAIL [{stage}] code=SSH_ALGORITHM_MISMATCH. "
+                         "The client and server could not agree on SSH algorithms. "
+                         "Ask the server owner to review its maintained configuration; do not enable legacy algorithms.")
+                  return 1
+              except paramiko.SSHException:
+                  if request_timed_out.is_set():
+                      code = "COMMAND_REQUEST_TIMEOUT"
+                  elif stage == "SSH negotiation":
+                      code = ("SSH_KEY_EXCHANGE_FAILED" if transport is not None
+                              and transport.remote_version else "SSH_BANNER_FAILED")
+                  else:
+                      code = "SSH_PROTOCOL_OR_REQUEST_ERROR"
+                  report(f"FAIL [{stage}] code={code}. Check the SSH server logs for this UTC time; "
+                         "possible protocol/key-exchange incompatibility or request/shell restriction. "
+                         "Do not enable legacy algorithms or alter OrchestratorTool as a shortcut.")
+                  return 1
+              except OSError as error:
+                  code = getattr(error, "winerror", None) or error.errno
+                  report(f"FAIL [{stage}] code=OS_CONNECTION_ERROR; numeric_error={code}. "
+                         "Inspect the corresponding network/server event at this UTC time.")
+                  return 1
+              except Exception:
+                  report(f"FAIL [{stage}] code=UNEXPECTED_CLIENT_ERROR. "
+                         "Client-side failure; inspect approved protected diagnostics, not raw secrets.")
+                  return 1
+              finally:
+                  password = None
+                  if channel is not None:
+                      channel.close()
+                  if transport is not None:
+                      transport.close()
+                  if client_socket is not None:
+                      client_socket.close()
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          '@
+          $path = Join-Path $env:RUNNER_TEMP 'sidepc-ssh-diagnostics.py'
+          try {
+              $script | Set-Content -LiteralPath $path -Encoding UTF8
+              & $env:SIDEPC_SSH_PYTHON $path
+              $result = $LASTEXITCODE
+          } finally {
+              Remove-Item -LiteralPath $path -ErrorAction Stop
+          }
+          if ($result -ne 0) {
+              throw 'SSH diagnostics failed. See the last FAIL [stage] code above; do not publish raw server logs or credentials.'
+          }
+
+  bhargava-pgn-interface-tcp:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main' && inputs.system_name == 'Bhargava_BLR'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    environment: sidepc-readiness
+    timeout-minutes: 10
+    steps:
+      - name: Verify initiators are repository administrators
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { throw 'GitHub token is missing.' }
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiating user.' }
+            try {
+              $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers -ErrorAction Stop
+            } catch {
+              throw 'Could not verify repository administrator access using the GitHub API.'
+            }
+            if ($null -eq $result -or $result.permission -cne 'admin') {
+              throw 'Both initiators must be verified repository administrators.'
+            }
+          }
+      - name: Test Bhargava PGN interface TCP ports
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = '10.232.113.161'
+          $failed = $false
+          Write-Output ("Diagnostic UTC: {0}" -f [datetime]::UtcNow.ToString('o'))
+          Write-Output "Target: $target (previously reported Bhargava PGN interface; verify address is current)."
+          Write-Output 'Testing TCP only; no SSH or WinRM authentication and no token.'
+          foreach ($port in @(5985, 22)) {
+              try {
+                  $result = Test-NetConnection -ComputerName $target -Port $port -InformationLevel Detailed -WarningAction SilentlyContinue -ErrorAction Stop
+                  $source = if ($null -ne $result.SourceAddress) { $result.SourceAddress.IPAddress } else { 'unavailable' }
+                  Write-Output ("TCP target: {0}:{1}; source before NAT: {2}; interface: {3}; reachable: {4}" -f $result.RemoteAddress, $port, $source, $result.InterfaceAlias, $result.TcpTestSucceeded)
+                  if (-not $result.TcpTestSucceeded) { $failed = $true }
+              } catch {
+                  Write-Output ("ERROR: TCP port {0} test could not run; category: {1}." -f $port, $_.CategoryInfo.Category)
+                  $failed = $true
+              }
+          }
+          Write-Output 'A failure does not identify which listener, firewall, allowlist or route is responsible. Ask networking to confirm the actual route and NAT source.'
+          if ($failed) { throw 'One or more PGN-interface TCP checks failed; see results above.' }

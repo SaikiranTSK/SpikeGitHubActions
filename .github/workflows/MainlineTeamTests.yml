@@ -12,9 +12,10 @@ on:
         type: choice
         options:
           - AntonMauve-VTM
-          - JacobVanCampen-VTM
-          - Kratu_BLR
-          - Kanva_BLR
+          - VTP01_BLR
+          - Blackeye_BLR
+          - Kanava_BLR
+          - Cartwheel_BLR
           - Bhargava_BLR
       Branch:
         description: Exact name of the folder that can be found here:\\code1.emi.philips.com\storage\IGTS_WIP_Storage\CIBuilds\TestTooling
@@ -71,6 +72,51 @@ on:
           - HospitalWorkflowBatch01_MainlineDaily
           - ProcessingMain
           - iXrayControlMain
+          - RegressionTests
+          - ReliabilityTesting
+          - AcqDailyRegressionTests
+          - NormComplianceDevelopment
+          - NormCompliance
+          - NormComplianceBatch1E2E
+          - NormComplianceBatch1
+          - NormComplianceBatch2
+          - NormComplianceBatch3
+          - NormComplianceBatch4
+          - NormComplianceBatch5
+          - CriticalToQualityTesting
+          - ClinicalResponseTimesTesting
+          - ClinicalResponseTimesELK
+          - ServiceHubPositiveTesting
+          - ServiceHubNegativeTesting
+          - PosTeamTests
+          - PosSafeTests
+          - HardShutdownRecovery
+          - SWInstallation
+          - UploadLicense
+          - Customization
+          - Backup
+          - Restore
+          - VTP
+          - HospitalWorkFlowTesting
+          - HospitalWorkFlowMain
+          - HospitalWorkflowBatch01_Sequioa
+          - ServiceWorkFlowTesting
+          - ServiceWorkflowMain
+          - ServiceWorkflowBatch01_Sequioa
+          - ServiceWorkflowBatch02_Sequioa
+          - ServiceWorkflowmasterBatch01_Main
+          - SWFNightlyRun
+          - ScreensaverConfidenceTests
+          - iXrayProcedure
+          - iProcedureExecutionBatch1
+          - iProcedureExecutionBatch2
+          - iXrayControlBatch1
+          - iXrayControlBatch2
+          - iXrayControlBatch3
+          - iXrayControlBatch4
+          - iXrayControlBatch5
+          - iXrayControlBatch6
+          - iXrayControlBatch7
       RunAllJobs:
         description: Run every job in AllJobs (in order) instead of JobName
         required: false

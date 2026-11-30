@@ -89,6 +89,7 @@ jobs:
     env:
       SCRIPTS: ${{ github.workspace }}\.github\scripts\TestStarterDevelopment
       RESULT_VIEWER_URL: ${{ vars.RESULT_VIEWER_URL || 'http://igts-resultviewer.ta.philips.com/#/testrun/' }}
+      NEW_RESULT_VIEWER_URL: ${{ vars.NEW_RESULT_VIEWER_URL || 'https://ingbtcpic5dt405.code1.emi.philips.com:18093/ResultViewer/testrun/' }}
       SYSTEM_NAME: ${{ inputs.SystemName }}
       BATCH: ${{ inputs.Batch }}
       TESTS_LOCATION: ${{ inputs.TestsLocation }}

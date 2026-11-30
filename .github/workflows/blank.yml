@@ -323,7 +323,7 @@ jobs:
                 }
  
                 if ([string]::IsNullOrWhiteSpace($env:RestoreFromLocation)) {
-                  Write-Host 'RestoreFromLocation is mandatory. Skipping RestoreMain.'
+                  Write-Host 'RestoreFromLocatiohn is mandatory. Skipping RestoreMain.'
                   continue
                 }
  

@@ -1,0 +1,67 @@
+name: Kanava Side PC TCP survey
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Exact inventory name or ALL (only explicitly authorized destinations are probed)
+        type: string
+        required: true
+        default: ALL
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify both initiating administrators
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          for user in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            [[ "$user" =~ ^[A-Za-z0-9-]+$ ]] || { echo "::error::Invalid initiating user."; exit 1; }
+            permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$user/permission" --jq .permission) || {
+              echo "::error::Unable to verify administrator access."; exit 1;
+            }
+            [[ "$permission" == admin ]] || { echo "::error::Both initiators must be administrators."; exit 1; }
+          done
+
+  survey:
+    needs: authorize
+    runs-on: [self-hosted, Windows, X64, Kanava_BLR]
+    timeout-minutes: 90
+    steps:
+      - name: Verify runner
+        shell: powershell
+        run: |
+          if ($env:RUNNER_NAME -cne 'Kanava_BLR' -or $env:RUNNER_OS -cne 'Windows') {
+            throw 'The survey requires the approved Kanava_BLR Windows runner.'
+          }
+      - name: Check out reviewed inventory and survey
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: SidePC-Runner-Deployment
+      - name: Survey authorized TCP endpoints
+        shell: powershell
+        env:
+          SIDEPC_SURVEY_TARGET: ${{ inputs.system_name }}
+          SIDEPC_SURVEY_REPORT: ${{ runner.temp }}\kanava-sidepc-survey-${{ github.run_id }}-${{ github.run_attempt }}.json
+        run: |
+          & .\SidePC-Runner-Deployment\check-kanava-tcp.ps1
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kanava-sidepc-tcp-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}\kanava-sidepc-survey-${{ github.run_id }}-${{ github.run_attempt }}.json
+          if-no-files-found: warn
+          retention-days: 7

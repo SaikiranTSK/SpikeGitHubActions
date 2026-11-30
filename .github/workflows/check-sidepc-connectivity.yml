@@ -1,0 +1,88 @@
+name: Check Side PC connectivity
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Exact SystemName from the approved Side PC inventory
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    outputs:
+      runner_label: ${{ steps.authorize.outputs.runner_label }}
+    steps:
+      - name: Verify repository, branch, admins and hosted runner
+        id: authorize
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          HOSTED_RUNNER_LABEL: ${{ vars.SIDEPC_HOSTED_RUNNER_LABEL }}
+        run: |
+          set -euo pipefail
+          if [[ "$REPOSITORY" != "philips-internal/STA-jenkinsToGithubActions" || "$REF" != "refs/heads/main" ]]; then
+            echo "::error::This check only runs from main in the approved repository."
+            exit 1
+          fi
+          for user in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if [[ ! "$user" =~ ^[A-Za-z0-9-]+$ ]]; then
+              echo "::error::Invalid initiating user."
+              exit 1
+            fi
+            if ! permission=$(gh api "repos/$REPOSITORY/collaborators/$user/permission" --jq .permission); then
+              echo "::error::Could not verify repository administrator access."
+              exit 1
+            fi
+            if [[ "$permission" != "admin" ]]; then
+              echo "::error::Only repository administrators may run or rerun this check."
+              exit 1
+            fi
+          done
+          if [[ ! "$HOSTED_RUNNER_LABEL" =~ ^[A-Za-z0-9._-]+$ || "$HOSTED_RUNNER_LABEL" == "self-hosted" ]]; then
+            echo "::error::Set SIDEPC_HOSTED_RUNNER_LABEL to an IT-approved Windows GitHub-hosted runner."
+            exit 1
+          fi
+          echo "runner_label=$HOSTED_RUNNER_LABEL" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: authorize
+    runs-on: ${{ needs.authorize.outputs.runner_label }}
+    environment: sidepc-connectivity-check
+    timeout-minutes: 10
+    steps:
+      - name: Verify GitHub-hosted Windows runner
+        shell: powershell
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+            throw 'The check requires an approved Windows GitHub-hosted runner.'
+          }
+      - name: Check out approved inventory and check script
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: SidePC-Runner-Deployment
+      - name: Check both WinRM hops without modifying the PCs
+        shell: powershell
+        env:
+          SIDEPC_SYSTEM_NAME: ${{ inputs.system_name }}
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          SIDEPC_WINRM_PORT: ${{ vars.SIDEPC_WINRM_PORT }}
+          SIDEPC_WINRM_TRANSPORT: ${{ vars.SIDEPC_WINRM_TRANSPORT }}
+          SIDEPC_WINRM_AUTHENTICATION: ${{ vars.SIDEPC_WINRM_AUTHENTICATION }}
+          BRIDGE_USERNAME: ${{ vars.SIDEPC_BRIDGE_USERNAME }}
+          BRIDGE_PASSWORD: ${{ secrets.SIDEPC_BRIDGE_PASSWORD }}
+          BRIDGE_WINRM_PORT: ${{ vars.SIDEPC_BRIDGE_WINRM_PORT }}
+          BRIDGE_WINRM_TRANSPORT: ${{ vars.SIDEPC_BRIDGE_WINRM_TRANSPORT }}
+          BRIDGE_WINRM_AUTHENTICATION: ${{ vars.SIDEPC_BRIDGE_WINRM_AUTHENTICATION }}
+        run: |
+          & .\SidePC-Runner-Deployment\check-hosted-bridge-connectivity.ps1

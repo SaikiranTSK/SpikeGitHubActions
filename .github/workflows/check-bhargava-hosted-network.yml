@@ -1,0 +1,79 @@
+name: Check Bhargava network from GitHub-hosted Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  authorize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify repository, branch and administrators
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          if [[ "$REPOSITORY" != "philips-internal/STA-jenkinsToGithubActions" || "$REF" != "refs/heads/main" ]]; then
+            echo "::error::This check only runs from main in the approved repository."
+            exit 1
+          fi
+          for user in "$ACTOR" "$TRIGGERING_ACTOR"; do
+            if [[ ! "$user" =~ ^[A-Za-z0-9-]+$ ]]; then
+              echo "::error::Invalid initiating user."
+              exit 1
+            fi
+            if ! permission=$(gh api "repos/$REPOSITORY/collaborators/$user/permission" --jq .permission); then
+              echo "::error::Could not verify repository administrator access."
+              exit 1
+            fi
+            if [[ "$permission" != "admin" ]]; then
+              echo "::error::Only repository administrators may run or rerun this check."
+              exit 1
+            fi
+          done
+
+  network:
+    needs: authorize
+    runs-on: windows-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Check DNS and standard WinRM ports without credentials
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+            throw 'This check requires a GitHub-hosted Windows runner.'
+          }
+          $bridge = 'INGBTCPIC5DT152.code1.emi.philips.com'
+          try {
+            $records = @(Resolve-DnsName -Name $bridge -ErrorAction Stop)
+          }
+          catch {
+            throw 'Bhargava DNS resolution failed from the GitHub-hosted runner.'
+          }
+          if (@($records | Where-Object { $_.Type -in @('A', 'AAAA') }).Count -eq 0) {
+            throw 'Bhargava DNS did not return an IP address.'
+          }
+          Write-Output 'PASS: Bhargava DNS resolved.'
+          $reachable = $false
+          foreach ($port in @(5985, 5986)) {
+            if (Test-NetConnection -ComputerName $bridge -Port $port -InformationLevel Quiet -WarningAction SilentlyContinue) {
+              Write-Output "TCP port ${port}: reachable."
+              $reachable = $true
+            }
+            else {
+              Write-Output "TCP port ${port}: unreachable."
+            }
+          }
+          if (-not $reachable) {
+            throw 'Neither standard WinRM port was reachable; a different port was not tested.'
+          }
+          Write-Output 'TCP reachability does not verify WinRM, authentication, or access to a Side PC.'

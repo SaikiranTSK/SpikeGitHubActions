@@ -1,0 +1,680 @@
+[
+  {
+    "name": "Atlantis",
+    "host": "NLYBSTQVP4DT7N1.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "Bhargava_BLR",    
+    "host": "INGBTCPIC5DT152.code1.emi.philips.com",   
+    "username": "code1\\nlybstqvp4-sys134",
+    "winrmPort": 5985,
+    "winrmTransport": "http",
+    "winrmAuthentication": "Kerberos",
+    "pgnAddress": "10.232.113.161",
+    "approved": true,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT152.code1.emi.philips.com",
+      "addresses": ["10.232.113.161"],
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "AlanTuring",
+    "host": "NLYBSTQVP4WS647.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "AlbertCuyp",
+    "host": "NLYBSTQVP4WS65N.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "AntonMauve-STM",
+    "host": "NLYBSTQVP4WS6E7.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "AntonMauve-VTM",
+    "host": "NLYBSTQVP4WS6E8.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6E8.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "AntonPieck",
+    "host": "NLYBSTQVP4WS6BG.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6BG.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "BarendKoekkoek",
+    "host": "NLYBSTQVP4DT7NY.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "BV3",
+    "host": "NLYBSTQVP4WS694.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS694.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "CarelFabritius",
+    "host": "NLYBSTQVP4WS6E1.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6E1.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "CastleMountain",
+    "host": "NLYBSTQVP4DT7P5.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "ChristiaanHuygens",
+    "host": "NLYBSTQVP4WS685.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS685.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Corneille",
+    "host": "NLYBSTQVP4WS6E2.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6E2.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "CornelisSpringer",
+    "host": "NLYBSTQVP4WS6CW.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "DevOps1",
+    "host": "NLYBSTQVP4WS630.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "DevOps2",
+    "host": "NLYBSTQVP4DT7PD.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "DickBruna",
+    "host": "NLYBSTQVP4WS6DH.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DH.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Escher",
+    "host": "NLYBSTQVP4DT7MV.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "FransHals",
+    "host": "NLYBSTQVP4WS6DV.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DV.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "GerardvanHonthorst",
+    "host": "NLYBSTQVP4WS6DW.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DW.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "HendrikVroom",
+    "host": "NLYBSTQVP4WS6DD.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "Hendrik Willem Mesdag",
+    "host": "NLYBSTQVP4WS6BJ.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "IGIT",
+    "host": "NLYBSTQVP4DT7K8.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "IsaacIsraels",
+    "host": "NLYBSTQVP4WS68K.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "JacobVanCampen",
+    "host": "NLYBSTQVP4WS6DU.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DU.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JacobVanCampen-VTM",
+    "host": "NLYBSTQVP4WS6E9.code1.emi.philips.com",
+    "approved": false,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6E9.code1.emi.philips.com",
+      "addresses": ["130.143.245.7"],
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JacobVanRuisdael",
+    "host": "NLYBSTQVP4WS66J.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "JanSteen",
+    "host": "NLYBSTQVP4WS68R.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS68R.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JanToorop",
+    "host": "NLYBSTQVP4WS691.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS691.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JanVanHuysum-STM1018",
+    "host": "NLYBSTQVP4DT7P6.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "JanVanHuysum-STM1449",
+    "host": "NLYBSTQVP4DT7P7.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "JeroenBosch",
+    "host": "NLYBSTQVP4DT7NX.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4DT7NX.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JohannesVermeer",
+    "host": "NLYBSTQVP4WS690.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS690.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JozefIsraels",
+    "host": "NLYBSTQVP4WS6DL.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DL.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "JudithLeyster",
+    "host": "NLYBSTQVP4WS6DI.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "LeonardoDaVinci",
+    "host": "NLYBSTQVP4DT7PA.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4DT7PA.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "MariaVanOosterwijck-VTM",
+    "host": "NLYBSTQVP4DT7O6.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4DT7O6.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "MariaVanOosterwijck",
+    "host": "NLYBSTQVP4WS6EA.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6EA.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "MarieCurie",
+    "host": "NLYBSTQVP4WS6DC.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "PaulusPotter",
+    "host": "NLYBSTQVP4WS6DG.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6DG.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Phoenix",
+    "host": "NLYBSTQVP4DT7JZ.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "PieterBrueghel",
+    "host": "NLYBSTQVP4DT7P8.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4DT7P8.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "PietMondriaan",
+    "host": "NLYBSTQVP4WS6E3.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6E3.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "RachelRuysch-STM1427",
+    "host": "NLYBSTQVP4WS6CX.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "RachelRuysch-STM1708",
+    "host": "NLYBSTQVP4DT7P9.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "RembrandtvanRijn",
+    "host": "NLYBSTQVP4DT7NZ.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4DT7NZ.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Renoir",
+    "host": "NLYBSTQVP4WS64Z.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "RosalindFranklin",
+    "host": "NLYBSTQVP4WS6BU.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6BU.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Rotterdam",
+    "host": "NLYBSTQVP4WS6BM.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "Technopolis5",
+    "host": "NLYBSTQVP4WS6EW.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard reports this hostname shared with another system; verify mapping"
+  },
+  {
+    "name": "Technopolis6",
+    "host": "NLYBSTQVP4WS6E6.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard reports this hostname shared with another system; verify mapping"
+  },
+  {
+    "name": "Technopolis7",
+    "host": "NLYBSTQVP4WS64X.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "TheoVanDoesburg",
+    "host": "NLYBSTQVP4WS6B9.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6B9.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "VincentvanGogh",
+    "host": "NLYBSTQVP4WS6CV.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS6CV.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "VTPDevSys",
+    "host": "NLYBSTQVP4WS65Z.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "No matching dashboard system, type and hostname observation"
+  },
+  {
+    "name": "WillemdeKooning",
+    "host": "NLYBSTQVP4WS68P.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "NLYBSTQVP4WS68P.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Blackeye_BLR",
+    "host": "INGBTCPIC5DT476.code1.emi.philips.com",
+    "approved": true
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT476.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Cartwheel_BLR",
+    "host": "INGBTCPIC5DT638.code1.emi.philips.com",
+    "approved": true
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT638.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Needle_BLR",
+    "host": "INGBTCPIC5DT335.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT335.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Pinwheel_BLR",
+    "host": "INGBTCPIC5DT394.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT394.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Triangulum_BLR",
+    "host": "INGBTCPIC5DT738.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT738.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "Whirlpool_BLR",
+    "host": "INGBTCPIC5DT803.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT803.code1.emi.philips.com",
+      "addressMode": "dns",
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "VTP01_BLR",
+    "host": "INGBTCPIC5DT959.code1.emi.philips.com",
+    "username": "code1\\nlybstqvp4-sys134",
+    "approved": true,
+    "kanavaTcpCheck": {
+      "hostname": "INGBTCPIC5DT959.code1.emi.philips.com",
+      "addresses": ["10.232.113.191"],
+      "ports": [5985, 5986, 22]
+    }
+  },
+  {
+    "name": "VTP02_BLR",
+    "host": "INGBTCPIC5DT165.code1.emi.philips.com",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Dashboard hostname or system type conflicts; verify current mapping"
+  },
+  {
+    "name": "Kanava_BLR",
+    "host": "INGBTCPIC5DT315",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Butterfly_BLR",
+    "host": "INGBTCPIC5DT374",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Comet_BLR",
+    "host": "INGBTCPIC5DT754",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Cosmos_BLR",
+    "host": "INGBTCPIC5DT061",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Garga_BLR",
+    "host": "INGBTCPIC5DT151",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Helix_BLR",
+    "host": "INGBTCPIC5DT863",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Kratu_BLR",
+    "host": "INGBTCPIC5DT893",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Spindle_BLR",
+    "host": "INGBTCPIC5DT843",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Sunflower_BLR",
+    "host": "INGBTCPIC5DT807",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Tadpole_BLR",
+    "host": "INGBTCPIC5DT782",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  },
+  {
+    "name": "Pandora",
+    "host": "NLYBSTQVP4WS6GN",
+    "source": "Integration dashboard observation; hostname requires owner verification",
+    "approved": false
+ ,
+    "kanavaTcpSkipReason": "Only unverified short hostname available; verify FQDN"
+  }
+]

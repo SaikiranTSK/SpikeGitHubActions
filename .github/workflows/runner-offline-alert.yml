@@ -8,7 +8,7 @@
 #   - once when it has been offline OFFLINE_WARN_DAYS (default 10) days,
 #   - once when it is online again (and the issue is closed when all runners are online).
 # The runner API has no "last online" time, so "offline since" = first check that saw it offline.
-# Needs secret RUNNERS_READ_TOKEN (same as check-runner). Repo variable RUNNER_OFFLINE_ALERT=false turns it off.
+# Needs secret RUNNERS_READ_TOKEN1 (same as check-runner). Repo variable RUNNER_OFFLINE_ALERT=false turns it off.
 name: Offline runner alert
 
 on:
@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 10
     env:
       GH_TOKEN: ${{ github.token }}
-      RUNNERS_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN }}
+      RUNNERS_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN1 }}
       REPO: ${{ github.repository }}
       WARN_DAYS: ${{ vars.OFFLINE_WARN_DAYS || '10' }}
       TITLE: Offline runners
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$RUNNERS_TOKEN" ]; then
-            echo "::warning::RUNNERS_READ_TOKEN not set, offline runner alert skipped."
+            echo "::warning::RUNNERS_READ_TOKEN1 not set, offline runner alert skipped."
             exit 0
           fi
           now=$(date -u '+%Y-%m-%d %H:%M')

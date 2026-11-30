@@ -1,0 +1,131 @@
+name: Request Side PC runner update
+
+on:
+  workflow_dispatch:
+    inputs:
+      system_name:
+        description: Exact SystemName from the Side PC inventory
+        required: true
+        type: choice
+        default: SELECT_TARGET
+        options:
+          - SELECT_TARGET
+          - Atlantis
+          - AlanTuring
+          - AlbertCuyp
+          - AntonMauve-STM
+          - AntonMauve-VTM
+          - AntonPieck
+          - BarendKoekkoek
+          - BV3
+          - CarelFabritius
+          - CastleMountain
+          - ChristiaanHuygens
+          - Corneille
+          - CornelisSpringer
+          - DevOps1
+          - DevOps2
+          - DickBruna
+          - Escher
+          - FransHals
+          - GerardvanHonthorst
+          - HendrikVroom
+          - Hendrik Willem Mesdag
+          - IGIT
+          - IsaacIsraels
+          - JacobVanCampen
+          - JacobVanCampen-VTM
+          - JacobVanRuisdael
+          - JanSteen
+          - JanToorop
+          - JanVanHuysum-STM1018
+          - JanVanHuysum-STM1449
+          - JeroenBosch
+          - JohannesVermeer
+          - JozefIsraels
+          - JudithLeyster
+          - LeonardoDaVinci
+          - MariaVanOosterwijck-VTM
+          - MariaVanOosterwijck
+          - MarieCurie
+          - PaulusPotter
+          - Phoenix
+          - PieterBrueghel
+          - PietMondriaan
+          - RachelRuysch-STM1427
+          - RachelRuysch-STM1708
+          - RembrandtvanRijn
+          - Renoir
+          - RosalindFranklin
+          - Rotterdam
+          - Technopolis5
+          - Technopolis6
+          - Technopolis7
+          - TheoVanDoesburg
+          - VincentvanGogh
+          - VTPDevSys
+          - WillemdeKooning
+          - Blackeye_BLR
+          - Cartwheel_BLR
+          - Needle_BLR
+          - Pinwheel_BLR
+          - Triangulum_BLR
+          - Whirlpool_BLR
+          - VTP01_BLR
+          - VTP02_BLR
+          - Kanava_BLR
+          - Bhargava_BLR
+      confirm_maintenance:
+        description: Runner is idle and Jenkins and GitHub jobs are blocked by the operator
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  request:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Prepare update request
+        shell: pwsh
+        env:
+          SYSTEM_NAME: ${{ inputs.system_name }}
+          CONFIRM_MAINTENANCE: ${{ inputs.confirm_maintenance }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') {
+            throw 'Re-runs are not supported. Start a new workflow request.'
+          }
+          $name = $env:SYSTEM_NAME.Trim()
+          if ($name -ceq 'SELECT_TARGET' -or $env:CONFIRM_MAINTENANCE -cne 'true') {
+            throw 'Select a target and confirm the maintenance window.'
+          }
+          if ($name -notmatch '^[A-Za-z0-9][A-Za-z0-9 _-]{0,99}$') {
+            throw 'Invalid SystemName.'
+          }
+          @{
+            run_id = $env:GITHUB_RUN_ID
+            system_name = $name
+          } | ConvertTo-Json -Compress | Set-Content -LiteralPath 'update-request.json' -Encoding utf8
+      - name: Upload update request
+        uses: actions/upload-artifact@v4
+        with:
+          name: sidepc-update-${{ github.run_id }}
+          path: update-request.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: Publish pending update status
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method POST "repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" `
+            -f state=pending `
+            -f "context=sidepc-update/$env:GITHUB_RUN_ID" `
+            -f "description=Awaiting Side PC lifecycle service" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not publish pending status.' }

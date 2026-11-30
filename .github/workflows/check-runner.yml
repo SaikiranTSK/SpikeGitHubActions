@@ -2,7 +2,7 @@
 # and fails with "Specified node ... not available".
 # Without it a job for a system without runner just stays Queued.
 # Same as Jenkins: no runner with that name -> fail; runner offline -> warning only, the run waits in the queue.
-# Needs secret RUNNERS_READ_TOKEN (fine-grained PAT, repo "Administration: read"); if the secret is
+# Needs secret RUNNERS_READ_TOKEN1 (fine-grained PAT, repo "Administration: read"); if the secret is
 # missing the check is skipped with a warning. Set repo variable RUNNER_CHECK=false to skip the job.
 name: check-runner
 
@@ -14,7 +14,7 @@ on:
         required: true
         type: string
     secrets:
-      RUNNERS_READ_TOKEN:
+      RUNNERS_READ_TOKEN1:
         required: false
 
 jobs:
@@ -26,12 +26,12 @@ jobs:
     steps:
       - name: Look up runner
         env:
-          GH_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN }}
+          GH_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN1 }}
           SYSTEM_NAME: ${{ inputs.system-name }}
           REPO: ${{ github.repository }}
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::RUNNERS_READ_TOKEN not set, runner check skipped."
+            echo "::warning::RUNNERS_READ_TOKEN1 not set, runner check skipped."
             exit 0
           fi
           # Match by runner name, or by label (e.g. 2 runners AlanTuring-1/-2 with label AlanTuring).

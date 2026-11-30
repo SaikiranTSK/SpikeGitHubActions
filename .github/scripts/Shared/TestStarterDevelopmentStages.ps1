@@ -10,8 +10,8 @@
 #   UploadToELK()                 -> _uploadToELK is always false in the groovy file, so only the 'Skip uploading' line runs
 # Tooling comes from the checkout's .github\Tools and .github\Packages; generated scripts use RUNNER_TEMP.
 # Inputs from env: GITHUB_WORKSPACE, RUNNER_TEMP (TEMP outside Actions), RESULT_VIEWER_URL (env.ResultViewerURL),
-# SYSTEM_NAME, TESTS_LOCATION, TEST_LIBRARY, TEST_PARAMETERS, ASSIGNED_ID, SAVE_LOCATION, LOOPS,
-# SAVE_SCREENSHOTS_AND_VIDEOS_TO_LOCATION.
+# NEW_RESULT_VIEWER_URL (env.NewResultViewerURL), SYSTEM_NAME, TESTS_LOCATION, TEST_LIBRARY, TEST_PARAMETERS,
+# ASSIGNED_ID, SAVE_LOCATION, LOOPS, SAVE_SCREENSHOTS_AND_VIDEOS_TO_LOCATION.
 # TSD_TESTS_FOLDER / TSD_TRACING_FOLDER / TSD_RESULTS_FOLDER only exist for local tests (hard-coded in the groovy file).
 
 if (-not (Get-Command Invoke-Bat -ErrorAction SilentlyContinue)) { . "$PSScriptRoot\functions.ps1" }
@@ -26,6 +26,7 @@ if (-not $TSDTempPath -or -not (Test-Path -LiteralPath $TSDTempPath -PathType Co
 $TSDCommandPath = Join-Path $TSDTempPath 'tsd-command.cmd'
 $TSDResetCommandPath = Join-Path $TSDTempPath 'tsd-reset.cmd'
 $TSDResultViewerURL = if ($env:RESULT_VIEWER_URL) { $env:RESULT_VIEWER_URL } else { 'http://igts-resultviewer.ta.philips.com/#/testrun/' }
+$TSDNewResultViewerURL = if ($env:NEW_RESULT_VIEWER_URL) { $env:NEW_RESULT_VIEWER_URL } else { 'https://ingbtcpic5dt405.code1.emi.philips.com:18093/ResultViewer/testrun/' }
 $TSDTracingFolder = if ($env:TSD_TRACING_FOLDER) { $env:TSD_TRACING_FOLDER } else { 'D:\Collected\Tracing\FAST' }
 $TSDResultsFolder = if ($env:TSD_RESULTS_FOLDER) { $env:TSD_RESULTS_FOLDER } else { 'C:\Temp\FAST\Results' }
 
@@ -254,6 +255,8 @@ function CopyResultsToNightbatch {
     $commandData += "echo Create link for resultviewer`n"
     $commandData += "echo [InternetShortcut] > `"$($global:_lastNightbatchLocation)\LinkToResultViewer.url`"`n"
     $commandData += "echo URL=$TSDResultViewerURL$_systemName/$($global:_pdc)/$testNameIncludingDateTime >> `"$($global:_lastNightbatchLocation)\LinkToResultViewer.url`"`n"
+    $commandData += "echo [InternetShortcut] > `"$($global:_lastNightbatchLocation)\LinkToNewResultViewer.url`"`n"
+    $commandData += "echo URL=$TSDNewResultViewerURL$_systemName/$($global:_pdc)/$testNameIncludingDateTime >> `"$($global:_lastNightbatchLocation)\LinkToNewResultViewer.url`"`n"
     $commandData += "Echo cleanup`n"
     $commandData += "DEL /F/Q `"%~f0`"`n"
     Write-TsdFile $TSDCommandPath $commandData

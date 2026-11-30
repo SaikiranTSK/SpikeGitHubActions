@@ -9,11 +9,11 @@ on:
         required: true
         type: choice
         options:
+          - VTP01_BLR
           - AntonMauve-VTM
           - JacobVanCampen-VTM
-          - Kratu_BLR
-          - Kanva_BLR
           - Bhargava_BLR
+          - Kanava_BLR
       Batch:
         description: Batch folder name
         required: true

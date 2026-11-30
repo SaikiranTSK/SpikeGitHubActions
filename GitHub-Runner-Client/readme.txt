@@ -1,5 +1,5 @@
 GitHub Actions runner for side PCs (replaces Jenkins\Jenkins-CI-Client)
-=======================================================================
+========================================================================
 
 Same software on every side PC, but each side PC is registered as its own runner.
 Do NOT copy a configured C:\actions-runner folder to another PC; always install from this package.

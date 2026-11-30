@@ -1,4 +1,4 @@
-# Every known side PC (runner name or label). Order here = order in the dropdown.
+# Every known side PC (runner name or label). Order here = order in the dropdown,,
 # refresh-runner-options.yml copies only the systems that are online right now into Pipelines.
 Technopolis6
 Technopolis5
@@ -45,6 +45,7 @@ Whirlpool_BLR
 Triangulum_BLR
 Blackeye_BLR
 Kratu_BLR
+Kanava_BLR
 Helix_BLR
 Cartwheel_BLR
 RembrandtVanRijn

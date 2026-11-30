@@ -1,0 +1,445 @@
+name: Install Bhargava runner over HTTP NTLM
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sidepc-runner-lifecycle
+  cancel-in-progress: false
+
+jobs:
+  install:
+    if: github.repository == 'philips-internal/STA-jenkinsToGithubActions' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, windows, x64, philips-code-hub, servercore-2025]
+    timeout-minutes: 30
+    steps:
+      - name: Verify initiators and approved endpoint
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Re-runs are not supported; investigate before a new dispatch.' }
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          $headers = @{
+            Authorization = "Bearer $env:GH_TOKEN"
+            Accept = 'application/vnd.github+json'
+            'X-GitHub-Api-Version' = '2022-11-28'
+          }
+          foreach ($user in @($env:ACTOR, $env:TRIGGERING_ACTOR)) {
+            if ($user -notmatch '^[A-Za-z0-9-]+$') { throw 'Invalid initiator.' }
+            $result = Invoke-RestMethod -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/collaborators/$user/permission" -Headers $headers
+            if ($result.permission -cne 'admin') { throw 'Both initiators must be repository administrators.' }
+          }
+          $uri = "https://api.github.com/repos/$env:GITHUB_REPOSITORY/contents/SidePC-Runner-Deployment/sidepc-inventory.json?ref=$env:GITHUB_SHA"
+          $file = Invoke-RestMethod -Uri $uri -Headers $headers
+          if ($file.encoding -ne 'base64') { throw 'Unexpected inventory encoding.' }
+          $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($file.content))
+          $entries = @((ConvertFrom-Json $json) | Where-Object { $_.name -ieq 'Bhargava_BLR' })
+          if ($entries.Count -ne 1 -or $entries[0].approved -isnot [bool] -or -not $entries[0].approved -or
+              $entries[0].host -ine 'INGBTCPIC5DT152.code1.emi.philips.com' -or
+              $entries[0].pgnAddress -cne '10.232.113.161' -or $entries[0].winrmPort -ne 5985 -or
+              $entries[0].winrmTransport -ine 'http' -or $entries[0].winrmAuthentication -ine 'Kerberos') {
+            throw 'Approved Bhargava inventory entry does not match the restricted exception.'
+          }
+          $records = @(Resolve-DnsName 'INGBTCPIC5DT152.code1.emi.philips.com' -Type A -ErrorAction Stop)
+          if ('10.232.113.161' -notin $records.IPAddress) { throw 'DNS does not list the approved PGN address.' }
+          if (-not (Test-NetConnection -ComputerName '10.232.113.161' -Port 5985 -InformationLevel Quiet)) {
+            throw 'TCP 5985 is unreachable; authentication was not attempted.'
+          }
+          Write-Host 'SECURITY NOTICE: HTTP NTLM does not authenticate the server; a real registration token is delivered after preflight.'
+
+      - name: Check out the exact installer and scripts
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            GitHub-Runner-Client
+
+      - name: Prepare Python
+        id: ntlm_python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Install NTLM client in an isolated environment
+        shell: powershell
+        env:
+          SETUP_PYTHON: ${{ steps.ntlm_python.outputs.python-path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $venv = Join-Path $env:RUNNER_TEMP ("sidepc-ntlm-" + [guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $venv) { throw 'NTLM client environment already exists.' }
+          "SIDEPC_NTLM_VENV=$venv" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $env:SETUP_PYTHON -W ignore -m venv $venv
+          if ($LASTEXITCODE -ne 0) { throw 'Could not create the NTLM client environment.' }
+          $python = Join-Path $venv 'Scripts\python.exe'
+          $ErrorActionPreference = 'Continue'
+          try {
+            & $python -W ignore -m pip install --disable-pip-version-check --no-input --only-binary=:all: --quiet 'pypsrp==0.8.1' 2>&1 | Out-Null
+            $pipExit = $LASTEXITCODE
+          } finally {
+            $ErrorActionPreference = 'Stop'
+          }
+          if ($pipExit -ne 0) { throw 'NTLM client installation failed. Check the approved package source and its access; no authentication was attempted.' }
+          & $python -I -W ignore -c "from importlib.metadata import version; import requests, pypsrp.powershell, pypsrp.wsman; assert version('pypsrp') == '0.8.1'"
+          if ($LASTEXITCODE -ne 0) { throw 'NTLM client verification failed; no authentication was attempted.' }
+          "SIDEPC_NTLM_PYTHON=$python" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Install using explicit NTLM
+        shell: powershell
+        env:
+          SIDEPC_USER: ${{ secrets.SIDEPC_USER }}
+          SIDEPC_PASSWORD: ${{ secrets.SIDEPC_PASSWORD }}
+          RUNNER_REGISTRATION_PAT: ${{ secrets.RUNNER_REGISTRATION_PAT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          @'
+          # BEGIN INLINE NTLM INSTALL PYTHON
+          import base64
+          import hashlib
+          import json
+          import logging
+          import os
+          from pathlib import Path
+          import re
+          import sys
+          import uuid
+          from contextlib import contextmanager
+          from importlib.metadata import PackageNotFoundError, version
+          from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+          HERE = Path(os.environ["GITHUB_WORKSPACE"]) / "SidePC-Runner-Deployment"
+
+          IP = "10.232.113.161"
+
+          FQDN = "INGBTCPIC5DT152.code1.emi.philips.com"
+
+          ENDPOINT = f"http://{IP}:5985/wsman"
+
+          REPOSITORY = "philips-internal/STA-jenkinsToGithubActions"
+
+          class DiagnosticError(Exception):
+              pass
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def repository_runner_matches(token, taf_name):
+              candidates = {name.casefold() for name in ("Bhargava_BLR", FQDN, taf_name) if name}
+              opener = build_opener(NoRedirect())
+              matches = []
+              page = 1
+              while True:
+                  url = f"https://api.github.com/repos/{REPOSITORY}/actions/runners?per_page=100&page={page}"
+                  request = Request(url, headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                  })
+                  with opener.open(request, timeout=30) as response:
+                      runners = json.load(response)["runners"]
+                  for runner in runners:
+                      names = [runner["name"], *(label["name"] for label in runner["labels"])]
+                      if any(name.casefold() in candidates for name in names):
+                          matches.append((runner["name"], runner["status"]))
+                  if len(runners) < 100:
+                      return matches
+                  page += 1
+
+          def require_client():
+              try:
+                  installed_version = version("pypsrp")
+              except PackageNotFoundError:
+                  raise DiagnosticError("Pre-provision the approved pypsrp 0.8.1 and dependencies.") from None
+              if installed_version != "0.8.1":
+                  raise DiagnosticError("The approved pypsrp version 0.8.1 is required.")
+
+          @contextmanager
+          def restricted_winrm():
+              import requests
+
+              # pypsrp uses requests' redirect defaults. Block redirects and all proxies
+              # before the first request, including the NTLM challenge exchange.
+              original_send = requests.Session.send
+
+              def restricted_send(session, request, **kwargs):
+                  if request.url != ENDPOINT:
+                      raise DiagnosticError("Refusing an unexpected WinRM endpoint.")
+                  session.trust_env = False
+                  kwargs["allow_redirects"] = False
+                  kwargs["proxies"] = {}
+                  response = original_send(session, request, **kwargs)
+                  if 300 <= response.status_code < 400:
+                      raise DiagnosticError("WinRM redirect refused.")
+                  return response
+
+              requests.Session.send = restricted_send
+              try:
+                  yield
+              finally:
+                  requests.Session.send = original_send
+
+          PREFLIGHT = r"""
+          $ErrorActionPreference = 'Stop'
+          $failures = [System.Collections.Generic.List[string]]::new()
+          if ($env:COMPUTERNAME -ine 'INGBTCPIC5DT152') { $failures.Add('computer-identity') }
+          try {
+              $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+              if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+                  $failures.Add('administrator')
+              }
+          } catch {
+              $failures.Add('administrator-check-unavailable')
+          }
+          try {
+              if (Test-Path -LiteralPath 'C:\actions-runner') { $failures.Add('runner-directory') }
+          } catch {
+              $failures.Add('runner-directory-check-unavailable')
+          }
+          try {
+              if (@(Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner.%'" -ErrorAction Stop).Count -gt 0) {
+                  $failures.Add('runner-service')
+              }
+          } catch {
+              $failures.Add('runner-service-check-unavailable')
+          }
+          if ($failures.Count -gt 0) {
+              'PREFLIGHT_FAILED:' + ($failures -join ',')
+              return
+          }
+          [Environment]::GetEnvironmentVariable('TAF_SUT_NAME', 'Machine')
+          """
+
+          STAGE = r"""
+          param($path, $marker, $cmd64, $ps64, $cmdHash, $psHash)
+          $ErrorActionPreference = 'Stop'
+          $parent = 'C:\STA-Runner-Setup'
+          if (Test-Path -LiteralPath $parent) {
+              if ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                  throw 'Staging parent is a reparse point.'
+              }
+          } else { New-Item -ItemType Directory -Path $parent -ErrorAction Stop | Out-Null }
+          if (Test-Path -LiteralPath $path) { throw 'Staging directory already exists.' }
+          New-Item -ItemType Directory -Path $path -ErrorAction Stop | Out-Null
+          try {
+              [IO.File]::WriteAllText((Join-Path $path 'owner.txt'), $marker)
+              [IO.File]::WriteAllBytes((Join-Path $path 'install.cmd'), [Convert]::FromBase64String($cmd64))
+              [IO.File]::WriteAllBytes((Join-Path $path 'install.ps1'), [Convert]::FromBase64String($ps64))
+              if ((Get-FileHash -LiteralPath (Join-Path $path 'install.cmd') -Algorithm SHA256).Hash -ine $cmdHash -or
+                  (Get-FileHash -LiteralPath (Join-Path $path 'install.ps1') -Algorithm SHA256).Hash -ine $psHash) {
+                  throw 'Staged installer hash mismatch.'
+              }
+          } catch {
+              foreach ($name in @('install.cmd', 'install.ps1', 'owner.txt')) {
+                  $file = Join-Path $path $name
+                  if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction Stop }
+              }
+              Remove-Item -LiteralPath $path -ErrorAction Stop
+              throw
+          }
+          'ok'
+          """
+
+          INSTALL = r"""
+          param($path, $runnerName, $token, $repoUrl, $hostLabel, $cmdHash, $psHash)
+          $ErrorActionPreference = 'Stop'
+          if ($env:COMPUTERNAME -ine 'INGBTCPIC5DT152') { throw 'Unexpected computer.' }
+          $principal = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
+          if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Administrator required.' }
+          if ([Environment]::GetEnvironmentVariable('TAF_SUT_NAME', 'Machine').Trim() -cne $runnerName) {
+              throw 'TAF_SUT_NAME changed after preflight.'
+          }
+          if (Test-Path -LiteralPath 'C:\actions-runner') { throw 'Runner directory appeared after preflight.' }
+          if (@(Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner.%'" -ErrorAction Stop).Count -gt 0) {
+              throw 'Runner service appeared after preflight.'
+          }
+          if ((Get-FileHash -LiteralPath (Join-Path $path 'install.cmd') -Algorithm SHA256).Hash -ine $cmdHash -or
+              (Get-FileHash -LiteralPath (Join-Path $path 'install.ps1') -Algorithm SHA256).Hash -ine $psHash) {
+              throw 'Staged installer hash mismatch.'
+          }
+          & (Join-Path $path 'install.ps1') -RunnerName $runnerName -Token $token -RepoUrl $repoUrl -Labels $hostLabel
+          $service = @(Get-CimInstance Win32_Service -Filter "Name LIKE 'actions.runner.%'" -ErrorAction Stop |
+              Where-Object { $_.Name -like "*.$runnerName" })
+          if ($service.Count -ne 1 -or $service[0].State -ne 'Running') {
+              throw 'Expected runner service is not running.'
+          }
+          'ok'
+          """
+
+          CLEANUP = r"""
+          param($path, $marker)
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path -LiteralPath $path)) { throw 'Staging directory disappeared.' }
+          if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+              throw 'Staging directory is a reparse point.'
+          }
+          if ([IO.File]::ReadAllText((Join-Path $path 'owner.txt')) -cne $marker) { throw 'Staging marker mismatch.' }
+          foreach ($name in @('install.cmd', 'install.ps1', 'owner.txt')) {
+              $file = Join-Path $path $name
+              if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force -ErrorAction Stop }
+          }
+          Remove-Item -LiteralPath $path -ErrorAction Stop
+          'ok'
+          """
+
+
+          def pipeline(pool, script, *arguments):
+              from pypsrp.powershell import PowerShell
+
+              command = PowerShell(pool)
+              command.add_script(script)
+              for argument in arguments:
+                  command.add_argument(argument)
+              result = command.invoke()
+              if command.had_errors:
+                  phase = {PREFLIGHT: "Preflight", STAGE: "Staging", INSTALL: "Installation",
+                           CLEANUP: "Cleanup"}.get(script, "Remote command")
+                  raise DiagnosticError(f"{phase} failed; inspect approved target-side logs securely.")
+              return result
+
+
+          PREFLIGHT_FAILURES = {
+              "computer-identity": "remote computer identity does not match the approved target",
+              "administrator": "remote session is not running as a local administrator",
+              "administrator-check-unavailable": "could not determine whether the remote session is a local administrator",
+              "runner-directory": r"C:\actions-runner already exists",
+              "runner-directory-check-unavailable": r"could not check whether C:\actions-runner exists",
+              "runner-service": "an actions.runner.* service already exists",
+              "runner-service-check-unavailable": "could not check for existing actions.runner.* services",
+          }
+
+
+          def preflight_runner_name(pool):
+              result = pipeline(pool, PREFLIGHT)
+              if len(result) == 1 and isinstance(result[0], str) and result[0].startswith("PREFLIGHT_FAILED:"):
+                  checks = result[0].removeprefix("PREFLIGHT_FAILED:").split(",")
+                  if not checks or any(check not in PREFLIGHT_FAILURES for check in checks):
+                      raise DiagnosticError("Preflight failed with an unrecognized check result; nothing was installed.")
+                  details = "; ".join(PREFLIGHT_FAILURES[check] for check in checks)
+                  raise DiagnosticError(f"Preflight failed: {details}. Nothing was installed.")
+              if len(result) != 1 or not isinstance(result[0], str):
+                  raise DiagnosticError("Preflight failed: machine TAF_SUT_NAME is missing or invalid; nothing was installed.")
+              return result[0]
+
+
+          def registration_token(pat):
+              url = f"https://api.github.com/repos/{REPOSITORY}/actions/runners/registration-token"
+              request = Request(url, method="POST", headers={
+                  "Authorization": f"Bearer {pat}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with build_opener(NoRedirect()).open(request, timeout=30) as response:
+                  token = json.load(response)["token"]
+              if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_]+", token):
+                  raise DiagnosticError("GitHub returned an invalid registration token.")
+              return token
+
+
+          def install(user, password, pat):
+              from pypsrp.powershell import RunspacePool
+              from pypsrp.wsman import WSMan
+
+              if repository_runner_matches(pat, ""):
+                  raise DiagnosticError("A runner matches the inventory name or hostname; nothing was installed.")
+              installer = HERE.parent / "GitHub-Runner-Client"
+              cmd = (installer / "install.cmd").read_bytes()
+              ps1 = (installer / "install.ps1").read_bytes()
+              cmd_hash, ps_hash = hashlib.sha256(cmd).hexdigest(), hashlib.sha256(ps1).hexdigest()
+              marker = uuid.uuid4().hex
+              stage = "C:\\STA-Runner-Setup\\ntlm-" + marker
+              staged = False
+              with restricted_winrm():
+                  with WSMan(IP, port=5985, ssl=False, auth="ntlm", encryption="always",
+                             no_proxy=True, username=user, password=password, read_timeout=60) as connection:
+                      with RunspacePool(connection) as pool:
+                          try:
+                              runner_name = preflight_runner_name(pool).strip()
+                              if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", runner_name):
+                                  raise DiagnosticError("Preflight failed: machine TAF_SUT_NAME is missing or invalid; nothing was installed.")
+                              if repository_runner_matches(pat, runner_name):
+                                  raise DiagnosticError("A runner matches TAF_SUT_NAME or hostname; nothing was installed.")
+                              try:
+                                  stage_result = pipeline(pool, STAGE, stage, marker,
+                                                          base64.b64encode(cmd).decode("ascii"),
+                                                          base64.b64encode(ps1).decode("ascii"),
+                                                          cmd_hash, ps_hash)
+                                  if stage_result != ["ok"]:
+                                      raise DiagnosticError("Staging result was unexpected.")
+                              except Exception:
+                                  print(f"Staging outcome uncertain; inspect {stage} before retry.", file=sys.stderr)
+                                  raise
+                              staged = True
+                              token = registration_token(pat)
+                              label = "" if runner_name.casefold() == FQDN.casefold() else FQDN
+                              try:
+                                  result = pipeline(pool, INSTALL, stage, runner_name, token,
+                                                    f"https://github.com/{REPOSITORY}", label,
+                                                    cmd_hash, ps_hash)
+                              finally:
+                                  token = None
+                              if not result or result[-1] != "ok":
+                                  raise DiagnosticError("Installer result was unexpected; inspect the target before retry.")
+                          finally:
+                              if staged:
+                                  try:
+                                      if pipeline(pool, CLEANUP, stage, marker) != ["ok"]:
+                                          raise DiagnosticError("Unexpected cleanup result.")
+                                  except Exception:
+                                      print(f"Remote staging cleanup failed; inspect {stage} before retry.", file=sys.stderr)
+                                      raise
+              print("Installer completed and the expected service is running; confirm GitHub reports it online.")
+
+
+          def run():
+              if os.environ.get("GITHUB_REPOSITORY") != REPOSITORY:
+                  raise DiagnosticError("Unexpected repository.")
+              values = [os.environ.get(key, "") for key in ("SIDEPC_USER", "SIDEPC_PASSWORD", "RUNNER_REGISTRATION_PAT")]
+              if not all(value.strip() for value in values):
+                  raise DiagnosticError("Required username, password, or registration PAT is missing.")
+              require_client()
+              logging.disable(logging.CRITICAL)
+              print("Explicit NTLM over HTTP does not authenticate the server; registration token delivery requires separate approval.")
+              install(*values)
+
+
+          if __name__ == "__main__":
+              try:
+                  run()
+              except DiagnosticError as exc:
+                  print(f"Installation failed: {exc}", file=sys.stderr)
+                  sys.exit(1)
+              except (Exception, KeyboardInterrupt) as exc:
+                  print(f"Installation failed ({type(exc).__name__}); inspect target and registration before retry.", file=sys.stderr)
+                  sys.exit(1)
+          # END INLINE NTLM INSTALL PYTHON
+          '@ | & $env:SIDEPC_NTLM_PYTHON -I -W ignore -
+          if ($LASTEXITCODE -ne 0) { throw "NTLM installation failed with exit code $LASTEXITCODE; investigate before retrying." }
+
+      - name: Remove isolated NTLM client
+        if: always()
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:SIDEPC_NTLM_VENV)) { return }
+          $root = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')
+          $path = [IO.Path]::GetFullPath($env:SIDEPC_NTLM_VENV).TrimEnd('\')
+          if ([IO.Path]::GetDirectoryName($path) -ine $root -or
+              [IO.Path]::GetFileName($path) -cnotmatch '^sidepc-ntlm-[a-f0-9]{32}$') {
+            throw 'Refusing to remove an unexpected NTLM client path.'
+          }
+          if (Test-Path -LiteralPath $path) {
+            if ((Get-Item -LiteralPath $path -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+              throw 'Refusing to remove a reparse-point NTLM client path.'
+            }
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop
+          }
