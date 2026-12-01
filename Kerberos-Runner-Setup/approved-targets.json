@@ -1,0 +1,12 @@
+{
+  "repository": "SaikiranTSK/SpikeGitHubActions",
+  "targets": [
+    {
+      "name": "Bhargava",
+      "host": "INGBTCPIC5DT152.code1.emi.philips.com",
+      "approved": false,
+      "transport": "http",
+      "port": 5985
+    }
+  ]
+}
