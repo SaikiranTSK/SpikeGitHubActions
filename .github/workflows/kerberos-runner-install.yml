@@ -1,0 +1,70 @@
+name: Standalone Kerberos runner installation
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Exact name in Kerberos-Runner-Setup approved-targets.json
+        type: string
+        required: true
+        default: Bhargava
+      mode:
+        description: Validate is read-only on the target; Install changes the target
+        type: choice
+        required: true
+        default: Validate
+        options:
+          - Validate
+          - Install
+      confirmation:
+        description: For Install, type the exact target name again
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-kerberos-runner-install
+  cancel-in-progress: false
+
+jobs:
+  install:
+    if: github.ref == 'refs/heads/main'
+    environment: kerberos-runner-install
+    # Set this repository variable to a JSON label array for an approved Windows
+    # bootstrap runner, e.g. ["self-hosted","Windows","X64","kerberos-bootstrap"].
+    runs-on: ${{ fromJSON(vars.KERBEROS_BOOTSTRAP_LABELS || '["self-hosted","Windows","X64","kerberos-bootstrap"]') }}
+    timeout-minutes: 30
+    steps:
+      - name: Require a fresh dispatch
+        shell: powershell
+        run: |
+          if ($env:GITHUB_RUN_ATTEMPT -cne '1') {
+            throw 'Do not rerun installations. Investigate partial state, then dispatch a new run.'
+          }
+
+      - name: Check out standalone installer only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: Kerberos-Runner-Setup
+
+      - name: Validate or install using Kerberos only
+        shell: powershell
+        env:
+          REQUESTED_TARGET: ${{ inputs.target }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+          INSTALL_CONFIRMATION: ${{ inputs.confirmation }}
+          KERBEROS_USERNAME: ${{ secrets.KERBEROS_USERNAME }}
+          KERBEROS_PASSWORD: ${{ secrets.KERBEROS_PASSWORD }}
+          RUNNER_ADMIN_TOKEN: ${{ secrets.RUNNER_ADMIN_TOKEN }}
+          RUNNER_VERSION: ${{ vars.KERBEROS_RUNNER_VERSION }}
+          RUNNER_SHA256: ${{ vars.KERBEROS_RUNNER_SHA256 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\Kerberos-Runner-Setup\install-runner.ps1 `
+            -TargetName $env:REQUESTED_TARGET -Mode $env:REQUESTED_MODE `
+            -Confirmation $env:INSTALL_CONFIRMATION `
+            -RunnerVersion $env:RUNNER_VERSION -RunnerSha256 $env:RUNNER_SHA256
